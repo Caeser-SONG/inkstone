@@ -59,7 +59,7 @@ export function ChapterHandoff({ project, chapterId, draft, onOpen }: {
         <button disabled={action.busy || recap === (handoff.recap ?? "")}>{copy.saveRecap}</button>
       </div>
       {saved && <span role="status">{copy.recapSaved}</span>}
-      {action.error && <p role="alert">{copy.error}</p>}
+      {action.error && <p role="alert">{copy.recapError}</p>}
     </form>
     {handoff.facts.length > 0 && <div className="chapter-context">
       <b>{copy.confirmedFacts}</b>
@@ -108,20 +108,21 @@ function InboxCard({ change, onResolve, onOpen, onImpact }: {
         </div>
       </form> : <div className="memory-actions">
         <button disabled={action.busy} onClick={() => submit({ type: "confirm" })}>{copy.confirm}</button>
-        <button disabled={action.busy} onClick={() => setEditing(true)}>{copy.edit}</button>
+        <button disabled={action.busy} onClick={() => setEditing(true)}>{copy.editChange}</button>
         <button disabled={action.busy} onClick={() => submit({ type: "ignore" })}>{copy.ignore}</button>
         {change.kind === "conflict" && <button disabled={action.busy} onClick={() => submit({ type: "intentional" })}>{copy.intentional}</button>}
       </div>)}
     {(change.before || change.after) && <div className="memory-actions">
       <button onClick={() => onImpact({ ...change, ...change.resolution })}>{copy.impact}</button>
     </div>}
-    {action.error && <p role="alert">{copy.error}</p>}
+    {action.error && <p role="alert">{copy.inboxError}</p>}
   </article>;
 }
 
-function SaveInbox({ projectId, chapterId, onOpen, onImpact }: {
+function SaveInbox({ projectId, chapterId, hasModel, onOpen, onImpact }: {
   projectId: string;
   chapterId: number;
+  hasModel: boolean;
   onOpen: OpenEvidence;
   onImpact: ChooseImpact;
 }) {
@@ -138,7 +139,7 @@ function SaveInbox({ projectId, chapterId, onOpen, onImpact }: {
           {reports.slice(1).map(({ id, savedAt }) => <option key={id} value={id}>{copy.version(savedAt)}</option>)}
         </select>
       </label>
-      <p role="status">{copy.analysis[report.analysis]}</p>
+      <p role="status">{!hasModel && report.analysis === "not-run" ? copy.inboxNoModel : copy.analysis[report.analysis]}</p>
       {report.textChanges.length > 0 ? <details open={report.analysis !== "complete"} key={report.id}>
         <summary>{copy.textDiff}</summary>
         {report.textChanges.map((change, index) => <article key={index} className="change-item">
@@ -237,7 +238,7 @@ function ThreadForm({ project, thread, saved, onClose }: {
       <button disabled={action.busy || !title.trim()}>{copy.save}</button>
       <button type="button" disabled={action.busy} onClick={onClose}>{copy.cancel}</button>
     </div>
-    {(validation || action.error) && <p role="alert">{validation || copy.error}</p>}
+    {(validation || action.error) && <p role="alert">{validation || copy.threadError}</p>}
   </form>;
 }
 
@@ -289,6 +290,8 @@ function ImpactFinder({ project, chapterId, config, triggers, onOpen, onResults,
   const [detail, setDetail] = useState(trigger?.detail ?? "");
   const [result, setResult] = useState<{ count: number; failed: number[] }>();
   const action = useHandoffAction();
+  const hasModel = Boolean(config.apiKey.trim());
+  const needsKeyword = !hasModel && !trigger?.before && !subject.trim();
   return <form className="handoff-form" onSubmit={(event) => {
     event.preventDefault();
     if (!trigger) return;
@@ -318,13 +321,14 @@ function ImpactFinder({ project, chapterId, config, triggers, onOpen, onResults,
       <EvidencePair {...trigger} onOpen={onOpen} />
       <label>{copy.impactSubject}<input autoFocus value={subject} disabled={action.busy} onChange={(event) => setSubject(event.target.value)} /></label>
       <label>{copy.impactDetail}<textarea value={detail} disabled={action.busy} onChange={(event) => setDetail(event.target.value)} /></label>
+      {!hasModel && <p>{needsKeyword ? copy.impactKeywordRequired : copy.impactNoModel}</p>}
     </> : <p role="status">{copy.impactUnchanged}</p>}
     <div className="memory-actions">
-      {trigger && <button disabled={action.busy || (!config.apiKey.trim() && !subject.trim() && !trigger.before)}>{copy.impact}</button>}
+      {trigger && <button disabled={action.busy || needsKeyword}>{copy.impact}</button>}
       <button type="button" disabled={action.busy} onClick={onClose}>{copy.close}</button>
     </div>
     {action.busy && <p role="status">{copy.impactRunning}</p>}
-    {action.error && <p role="alert">{copy.error}</p>}
+    {action.error && <p role="alert">{copy.impactError}</p>}
     {result && <div role="status">
       {result.count === 0 && <p>{copy.impactEmpty}</p>}
       {result.failed.length > 0 && <p>{copy.impactFallback(result.failed)}</p>}
@@ -353,7 +357,7 @@ function ImpactCard({ impact, projectId, taskStatus, onOpen }: {
       </button>
       {!taskStatus && <button disabled={action.busy} onClick={() => void action.run(() => markImpactIntentional(projectId, impact.id))}>{copy.intentional}</button>}
     </div>
-    {action.error && <p role="alert">{copy.error}</p>}
+    {action.error && <p role="alert">{copy.revisionError}</p>}
   </article>;
 }
 
@@ -380,7 +384,7 @@ export function HandoffSections({ project, chapterId, config, comparison, onOpen
   const closeFinder = () => { setFinderOpen(false); setResultIds(undefined); };
 
   return <>
-    <SaveInbox projectId={project.id} chapterId={chapterId} onOpen={onOpen}
+    <SaveInbox projectId={project.id} chapterId={chapterId} hasModel={Boolean(config.apiKey.trim())} onOpen={onOpen}
       onImpact={(trigger) => {
         setRequest({ triggers: [trigger] });
         activeRequest.current += 1;
