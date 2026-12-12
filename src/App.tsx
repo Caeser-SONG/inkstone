@@ -30,6 +30,7 @@ import { initialDraft } from "./data/demo";
 import { generateNovelContinuation } from "./services/model";
 import { importTextFile } from "./services/importText";
 import { analyzeSavedChapters, fallbackAnalysis } from "./services/storyAgent";
+import { analyzeSaveReport, recordChapterSave } from "./services/serialHandoff";
 import {
   initializePersistentStorage,
   readActiveProjectId,
@@ -176,8 +177,11 @@ function App() {
   const [repositoryLocation, setRepositoryLocation] =
     useState<StorageLocation | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [agentBusy, setAgentBusy] = useState(false);
   const agentBusyRef = useRef(false);
+  const visibleProjectId = useRef(activeProject?.id);
+  visibleProjectId.current = activeProject?.id;
   const wordCount = useMemo(() => draft.replace(/\s/g, "").length, [draft]);
   const currentChapter = activeProject?.chapters.find(
     (chapter) => chapter.id === activeChapter,
@@ -244,13 +248,24 @@ function App() {
     agentBusyRef.current = true;
     setAgentBusy(true);
     try {
+      const startingAnalysis = readStoryAnalysis(activeProject.id);
       const analysis = await analyzeSavedChapters(
         modelConfig,
         chapterList,
-        storyAnalysis || undefined,
+        startingAnalysis || undefined,
         creativeCharter,
       );
+      const latest = readSavedChapters(activeProject.id);
+      if (latest.length !== chapterList.length || chapterList.some((chapter, index) =>
+        latest[index].id !== chapter.id || latest[index].savedAt !== chapter.savedAt)) return;
+      const authorState = readStoryAnalysis(activeProject.id);
+      const authorMemories = authorState?.memories?.filter((memory) => memory.status !== "pending" || memory.origin === "author") ?? [];
+      const authorIds = new Set(authorMemories.map((memory) => memory.id));
+      analysis.memories = [...authorMemories, ...(analysis.memories ?? []).filter((memory) => !authorIds.has(memory.id))];
+      analysis.decisions = authorState?.decisions ?? [];
+      analysis.dismissedCheckIds = authorState?.dismissedCheckIds ?? [];
       saveStoryAnalysis(activeProject.id, analysis);
+      if (visibleProjectId.current !== activeProject.id) return;
       setStoryAnalysis(analysis);
       if (trigger === "save" && !modelConfig.apiKey)
         setNotice("已保存。未配置模型，已更新本地文本索引。");
@@ -259,7 +274,7 @@ function App() {
       if (trigger !== "timer" && modelConfig.apiKey)
         setNotice("故事 Agent 已根据已保存内容更新摘要、人物和故事线。");
     } catch (error) {
-      if (trigger !== "timer")
+      if (trigger !== "timer" && visibleProjectId.current === activeProject.id)
         setNotice(
           `故事 Agent 更新失败：${error instanceof Error ? error.message : "未知错误"}`,
         );
@@ -497,16 +512,21 @@ function App() {
       setNotice("请先添加一个章节。 ");
       return;
     }
+    if (savingRef.current) return;
+    const existingChapters = readSavedChapters(activeProject.id);
+    const previous = existingChapters.find((chapter) => chapter.id === activeChapter);
+    const previousTime = previous ? Date.parse(previous.savedAt) : 0;
     const nextChapter: SavedChapter = {
       id: activeChapter,
       title: currentChapter.title,
       content: draft,
-      savedAt: new Date().toISOString(),
+      savedAt: new Date(Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString(),
     };
     const nextSaved = [
-      ...savedChapters.filter((item) => item.id !== activeChapter),
+      ...existingChapters.filter((item) => item.id !== activeChapter),
       nextChapter,
     ].sort((a, b) => a.id - b.id);
+    savingRef.current = true;
     setSaving(true);
     try {
       await saveSavedChapter(
@@ -516,21 +536,28 @@ function App() {
       );
       saveSavedChapters(activeProject.id, nextSaved);
       saveChapterVersion(activeProject.id, { ...nextChapter, wordCount });
-      setSavedChapters(nextSaved);
-      updateChapters(
-        activeProject.chapters.map((chapter) =>
-          chapter.id === activeChapter
-            ? { ...chapter, words: wordCount.toLocaleString(), status: "ready" }
-            : chapter,
-        ),
-      );
-      setNotice("已保存到本地作品库。故事 Agent 正在整理已保存内容。");
+      const nextProjects = readProjects().map((project): NovelProject => project.id !== activeProject.id ? project : {
+        ...project,
+        chapters: project.chapters.map((chapter) => chapter.id !== activeChapter ? chapter : {
+          ...chapter, words: wordCount.toLocaleString(), status: "ready",
+        }),
+      });
+      saveProjects(nextProjects);
+      setProjects(nextProjects);
+      if (visibleProjectId.current === activeProject.id) {
+        setSavedChapters(nextSaved);
+        setNotice("已保存到本地作品库。故事 Agent 正在整理已保存内容。");
+      }
+      void recordChapterSave(activeProject.id, previous, nextChapter)
+        .then(() => analyzeSaveReport(activeProject.id, previous, nextChapter, modelConfig, creativeCharter))
+        .catch((error) => console.error("无法写入墨舟本地数据库", error));
       void runStoryAgent(nextSaved, "save");
     } catch (error) {
       setNotice(
         `保存失败，正文仍在编辑器中：${error instanceof Error ? error.message : "未知错误"}`,
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
