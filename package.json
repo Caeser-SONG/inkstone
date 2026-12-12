@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build --configLoader runner",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "playwright test"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^0.84.1",
@@ -19,6 +20,7 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
