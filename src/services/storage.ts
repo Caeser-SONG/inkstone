@@ -1,3 +1,4 @@
+import type { SerialHandoffState, WritingPosition } from "../types/serialHandoff";
 import { chapters as demoChapters } from "../data/demo";
 import { initializeNativeStore, removeNativeEntry, writeNativeChapter, writeNativeEntry, type StorageLocation } from "./nativeStore";
 import type { ActiveWritingSession, ChapterGuide, ChapterVersion, CreativeCharter, EditorPreferences, LibraryItem, ModelConfig, NovelProject, SavedChapter, StoryAnalysis, WorkshopRound, WritingSession, WritingSkill } from "../types/story";
@@ -10,6 +11,8 @@ const legacyStoryAnalysisKey = "inkstone.story-analysis";
 const demoProjectId = "demo-project";
 const cache = new Map<string, string>();
 let nativeStoreActive = false;
+const handoffWrites = new Map<string, { pending: Promise<void>; persisted: string | null }>();
+const handoffListeners = new Map<string, Set<() => void>>();
 
 export const defaultModelConfig: ModelConfig = {
   provider: "Moonshot AI", model: "moonshot-k2", baseUrl: "https://api.moonshot.cn/v1", apiKey: "", agentInterval: 15,
@@ -125,3 +128,67 @@ export function readWorkshopRounds(projectId: string) {
   return readJson<WorkshopRound[]>(workshopRoundsKey(projectId), []).map((round) => ({ ...round, updatedAt: round.updatedAt || round.createdAt, status: round.status || "completed" }));
 }
 export function saveWorkshopRounds(projectId: string, rounds: WorkshopRound[]) { writeValue(workshopRoundsKey(projectId), JSON.stringify(rounds.slice(0, 12))); }
+
+const serialHandoffKey = (projectId: string) => `inkstone.project.${projectId}.serial-handoff`;
+
+export function readSerialHandoff(projectId: string) {
+  return readJson<Partial<SerialHandoffState>>(serialHandoffKey(projectId), {});
+}
+
+export function saveSerialHandoff(projectId: string, state: SerialHandoffState) {
+  const key = serialHandoffKey(projectId);
+  const pending = saveHandoffEntry(key, state);
+  const notify = () => handoffListeners.get(projectId)?.forEach((listener) => listener());
+  notify();
+  void pending.catch(notify);
+  return pending;
+}
+
+export function subscribeSerialHandoff(projectId: string, listener: () => void) {
+  const listeners = handoffListeners.get(projectId) ?? new Set();
+  listeners.add(listener);
+  handoffListeners.set(projectId, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) handoffListeners.delete(projectId);
+  };
+}
+
+const writingPositionKey = (projectId: string) => `inkstone.project.${projectId}.writing-position`;
+
+export function readWritingPosition(projectId: string) {
+  return readJson<WritingPosition | null>(writingPositionKey(projectId), null);
+}
+
+export function saveWritingPosition(projectId: string, position: WritingPosition) {
+  return saveHandoffEntry(writingPositionKey(projectId), position);
+}
+
+function saveHandoffEntry(key: string, state: SerialHandoffState | WritingPosition) {
+  const value = JSON.stringify(state);
+  if (!nativeStoreActive) {
+    localStorage.setItem(key, value);
+    cache.set(key, value);
+    return Promise.resolve();
+  }
+  // SQLite calls may complete out of order. Queue full snapshots for this work.
+  const queue = handoffWrites.get(key) ?? { pending: Promise.resolve(), persisted: readValue(key) };
+  cache.set(key, value);
+  const pending = queue.pending
+    .catch(() => undefined)
+    .then(async () => {
+      await writeNativeEntry(key, value);
+      queue.persisted = value;
+    });
+  queue.pending = pending;
+  handoffWrites.set(key, queue);
+  void pending.then(() => {
+    if (queue.pending === pending) handoffWrites.delete(key);
+  }, () => {
+    if (queue.pending !== pending) return;
+    handoffWrites.delete(key);
+    if (queue.persisted === null) cache.delete(key);
+    else cache.set(key, queue.persisted);
+  });
+  return pending;
+}
