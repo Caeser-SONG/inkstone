@@ -25,12 +25,16 @@ import { SkillManager } from "./components/SkillManager";
 import { ToolButton } from "./components/ToolButton";
 import { WorkspaceView } from "./components/WorkspaceView";
 import { WritingSessionSummary } from "./components/WritingSessionSummary";
+import { EvidenceDialog } from "./components/HandoffEvidence";
+import type { HistoryComparison } from "./components/HandoffSections";
+import { handoffCopy as copy } from "./copy/serialHandoff";
+import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
 import { WritingView } from "./components/WritingView";
 import { initialDraft } from "./data/demo";
 import { generateNovelContinuation } from "./services/model";
 import { importTextFile } from "./services/importText";
 import { analyzeSavedChapters, fallbackAnalysis } from "./services/storyAgent";
-import { analyzeSaveReport, recordChapterSave } from "./services/serialHandoff";
+import { analyzeSaveReport, recordChapterSave, restoreWritingPosition, saveWritingPosition } from "./services/serialHandoff";
 import {
   initializePersistentStorage,
   readActiveProjectId,
@@ -46,6 +50,7 @@ import {
   readSkills,
   readStoryAnalysis,
   readWritingSessions,
+  readWritingPosition,
   saveActiveProjectId,
   saveActiveWritingSession,
   saveChapterGuide,
@@ -116,6 +121,16 @@ function emptyChapterGuide(chapterId: number): ChapterGuide {
   };
 }
 
+function writingScene(project?: NovelProject) {
+  if (!project) return { chapterId: 0, draft: "", position: null };
+  const saved = readSavedChapters(project.id);
+  const chapterText = (id: number) => saved.find((chapter) => chapter.id === id)?.content ??
+    (project.id === "demo-project" && id === 1 ? initialDraft : "");
+  const position = restoreWritingPosition(project.id, project.chapters, chapterText);
+  const chapterId = position?.chapterId ?? (readWritingPosition(project.id) ? 0 : project.chapters[0]?.id ?? 0);
+  return { chapterId, draft: chapterId ? chapterText(chapterId) : "", position };
+}
+
 function App() {
   const initialProjects = readProjects();
   const initialProjectId = readActiveProjectId(initialProjects);
@@ -124,10 +139,14 @@ function App() {
   const activeProject =
     projects.find((project) => project.id === activeProjectId) || projects[0];
   const [view, setView] = useState<View>("write");
-  const [activeChapter, setActiveChapter] = useState(
-    activeProject?.chapters[0]?.id || 0,
-  );
-  const [draft, setDraft] = useState(initialDraft);
+  const [initialScene] = useState(() => writingScene(activeProject));
+  const [activeChapter, setActiveChapter] = useState(initialScene.chapterId);
+  const [draft, setDraft] = useState(initialScene.draft);
+  const [restorePosition, setRestorePosition] = useState(initialScene.position);
+  const [evidencePreview, setEvidencePreview] = useState<VersionEvidence | null>(null);
+  const [historyComparison, setHistoryComparison] = useState<HistoryComparison & { key: number }>();
+  const comparisonKey = useRef(0);
+  const chapterListTitle = useRef<HTMLHeadingElement>(null);
   const [chatOpen, setChatOpen] = useState(true);
   const [rightPanel, setRightPanel] = useState<"insight" | "graph">("insight");
   const [aiBusy, setAiBusy] = useState(false);
@@ -154,8 +173,8 @@ function App() {
   );
   const [chapterGuide, setChapterGuide] = useState<ChapterGuide>(
     () =>
-      readChapterGuide(initialProjectId, activeProject?.chapters[0]?.id || 0) ||
-      emptyChapterGuide(activeProject?.chapters[0]?.id || 0),
+      readChapterGuide(initialProjectId, initialScene.chapterId) ||
+      emptyChapterGuide(initialScene.chapterId),
   );
   const [creativeCharter, setCreativeCharter] = useState<CreativeCharter>(() =>
     readCreativeCharter(initialProjectId),
@@ -200,20 +219,15 @@ function App() {
         saveProjects(nextProjects);
         setProjects(nextProjects);
         setActiveProjectId(nextProjectId);
-        setActiveChapter(nextProject?.chapters[0]?.id || 0);
-        setDraft(
-          nextProject?.chapters[0]
-            ? readSavedChapters(nextProject.id).find(
-                (chapter) => chapter.id === nextProject.chapters[0].id,
-              )?.content ||
-                (nextProject.id === "demo-project" ? initialDraft : "")
-            : "",
-        );
+        const scene = writingScene(nextProject);
+        setActiveChapter(scene.chapterId);
+        setDraft(scene.draft);
+        setRestorePosition(scene.position);
         setSavedChapters(readSavedChapters(nextProjectId));
         setStoryAnalysis(readStoryAnalysis(nextProjectId));
         setChapterGuide(
-          readChapterGuide(nextProjectId, nextProject?.chapters[0]?.id || 0) ||
-            emptyChapterGuide(nextProject?.chapters[0]?.id || 0),
+          readChapterGuide(nextProjectId, scene.chapterId) ||
+            emptyChapterGuide(scene.chapterId),
         );
         setCreativeCharter(readCreativeCharter(nextProjectId));
         setSkills(readSkills(nextProjectId));
@@ -341,19 +355,16 @@ function App() {
     }
     saveActiveProjectId(projectId);
     setActiveProjectId(projectId);
-    setActiveChapter(project.chapters[0]?.id || 0);
-    setDraft(
-      project.chapters[0]
-        ? readSavedChapters(projectId).find(
-            (chapter) => chapter.id === project.chapters[0].id,
-          )?.content || (projectId === "demo-project" ? initialDraft : "")
-        : "",
-    );
+    const scene = writingScene(project);
+    setActiveChapter(scene.chapterId);
+    setDraft(scene.draft);
+    setRestorePosition(scene.position);
+    setHistoryComparison(undefined);
     setSavedChapters(readSavedChapters(projectId));
     setStoryAnalysis(readStoryAnalysis(projectId));
     setChapterGuide(
-      readChapterGuide(projectId, project.chapters[0]?.id || 0) ||
-        emptyChapterGuide(project.chapters[0]?.id || 0),
+      readChapterGuide(projectId, scene.chapterId) ||
+        emptyChapterGuide(scene.chapterId),
     );
     setCreativeCharter(readCreativeCharter(projectId));
     setSkills(readSkills(projectId));
@@ -362,6 +373,25 @@ function App() {
     setWritingSessions(readWritingSessions(projectId));
     setSessionClock(Date.now());
     setView("write");
+  };
+
+  useEffect(() => {
+    if (repositoryLocation && view === "write" && !activeChapter) chapterListTitle.current?.focus();
+  }, [activeChapter, activeProjectId, repositoryLocation, view]);
+
+  const navigate = (next: View) => {
+    if (next === "write" && view !== "write" && activeProject) {
+      const position = restoreWritingPosition(activeProject.id, activeProject.chapters, () => draft);
+      setRestorePosition(position?.chapterId === activeChapter ? position : null);
+    }
+    setView(next);
+  };
+
+  const persistWritingPosition = (position: WritingPosition) => {
+    if (!activeProject || !repositoryLocation) return;
+    void saveWritingPosition(activeProject.id, position).catch(() => {
+      if (visibleProjectId.current === activeProject.id) setNotice(copy.positionError);
+    });
   };
 
   const updateChapters = (nextChapters: Chapter[]) => {
@@ -388,12 +418,14 @@ function App() {
       setNotice("已暂停当前码字会话，返回本章后可继续。");
     }
     setActiveChapter(chapter.id);
+    setRestorePosition(null);
+    setHistoryComparison(undefined);
     setChapterGuide(
       readChapterGuide(activeProject?.id || "demo-project", chapter.id) ||
         emptyChapterGuide(chapter.id),
     );
     setDraft(
-      savedChapters.find((item) => item.id === chapter.id)?.content ||
+      savedChapters.find((item) => item.id === chapter.id)?.content ??
         (activeProject?.id === "demo-project" && chapter.id === 1
           ? initialDraft
           : ""),
@@ -546,11 +578,13 @@ function App() {
       setProjects(nextProjects);
       if (visibleProjectId.current === activeProject.id) {
         setSavedChapters(nextSaved);
-        setNotice("已保存到本地作品库。故事 Agent 正在整理已保存内容。");
+        setNotice(copy.saved);
       }
       void recordChapterSave(activeProject.id, previous, nextChapter)
         .then(() => analyzeSaveReport(activeProject.id, previous, nextChapter, modelConfig, creativeCharter))
-        .catch((error) => console.error("无法写入墨舟本地数据库", error));
+        .catch(() => {
+          if (visibleProjectId.current === activeProject.id) setNotice(copy.reportError);
+        });
       void runStoryAgent(nextSaved, "save");
     } catch (error) {
       setNotice(
@@ -569,6 +603,14 @@ function App() {
     }
     setHistory(readChapterHistory(activeProject.id, currentChapter.id));
     setHistoryOpen(true);
+  };
+
+  const compareHistory = (before: ChapterVersion, after: SavedChapter) => {
+    comparisonKey.current += 1;
+    setHistoryComparison({ before, after, key: comparisonKey.current });
+    setHistoryOpen(false);
+    setRightPanel("insight");
+    setView("write");
   };
 
   const restoreVersion = (version: ChapterVersion) => {
@@ -647,6 +689,8 @@ function App() {
       saveActiveProjectId(project.id);
       setActiveProjectId(project.id);
       setActiveChapter(0);
+      setRestorePosition(null);
+      setHistoryComparison(undefined);
       setChapterGuide(emptyChapterGuide(0));
       setCreativeCharter(readCreativeCharter(project.id));
       setDraft("");
@@ -672,6 +716,8 @@ function App() {
       };
       updateChapters([...activeProject.chapters, chapter]);
       setActiveChapter(chapter.id);
+      setRestorePosition(null);
+      setHistoryComparison(undefined);
       setChapterGuide(emptyChapterGuide(chapter.id));
       setDraft("");
       setCreationMode(null);
@@ -755,6 +801,10 @@ function App() {
     setNotice("已标记为有意改动，后续将不再提示此检查。");
   };
   const openEvidence = (evidence: StoryEvidence) => {
+    if ("savedAt" in evidence && "offset" in evidence) {
+      setEvidencePreview(evidence as VersionEvidence);
+      return;
+    }
     const chapter = activeProject?.chapters.find(
       (item) => item.id === evidence.chapterId,
     );
@@ -912,7 +962,7 @@ function App() {
               <button
                 key={label}
                 className={`nav-item ${view === itemView ? "selected" : ""}`}
-                onClick={() => setView(itemView)}
+                onClick={() => navigate(itemView)}
               >
                 <Icon
                   size={19}
@@ -976,8 +1026,16 @@ function App() {
           </div>
         </aside>
         <section className="content-pane">
-          {view === "write" ? (
+          {view === "write" && !activeChapter ? (
+            <section className="handoff-chapter-list">
+              <h2 tabIndex={-1} ref={chapterListTitle}>{copy.chapters}</h2>
+              {activeProject?.chapters.length ? <p>{copy.noChapter}</p> : null}
+              {activeProject?.chapters.map((chapter) => <button className="chapter-row" key={chapter.id}
+                onClick={() => selectChapter(chapter)}>{copy.chapter(chapter.id, chapter.title)}</button>)}
+            </section>
+          ) : view === "write" ? (
             <WritingView
+              key={`${activeProject?.id}:${Boolean(repositoryLocation)}`}
               {...{
                 activeChapter,
                 chapterTitle: currentChapter?.title || "未命名章节",
@@ -1007,6 +1065,9 @@ function App() {
                 onMemoryEdit: updateMemory,
                 onDismissCheck: dismissCheck,
                 onOpenEvidence: openEvidence,
+                restorePosition,
+                onPosition: persistWritingPosition,
+                historyComparison,
               }}
             />
           ) : view === "workshop" ? (
@@ -1019,13 +1080,13 @@ function App() {
               library={readLibrary(activeProject?.id || "demo-project")}
               skills={currentSkills}
               charter={creativeCharter}
-              onWrite={() => setView("write")}
+              onWrite={() => navigate("write")}
               onAdoptDecision={adoptWorkshopDecision}
             />
           ) : (
             <WorkspaceView
               view={view}
-              onWrite={() => setView("write")}
+              onWrite={() => navigate("write")}
               analysis={storyAnalysis}
               projectId={activeProject?.id || "demo-project"}
             />
@@ -1037,6 +1098,8 @@ function App() {
             {notice}
           </div>
         )}
+        {evidencePreview && activeProject && <EvidenceDialog projectId={activeProject.id}
+          evidence={evidencePreview} onClose={() => setEvidencePreview(null)} />}
         {settingsOpen && (
           <ModelSettings
             config={modelConfig}
@@ -1074,6 +1137,7 @@ function App() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="history-title"
+              onKeyDown={(event) => { if (event.key === "Escape") setHistoryOpen(false); }}
               onMouseDown={(event) => event.stopPropagation()}
             >
               <header>
@@ -1081,24 +1145,23 @@ function App() {
                   <span>章节版本</span>
                   <h2 id="history-title">{currentChapter?.title}</h2>
                 </div>
-                <button onClick={() => setHistoryOpen(false)} aria-label="关闭">
+                <button autoFocus onClick={() => setHistoryOpen(false)} aria-label={copy.close}>
                   <X size={19} />
                 </button>
               </header>
               <div className="history-list">
                 {history.length ? (
-                  history.map((version, index) => (
-                    <button
-                      key={`${version.savedAt}-${index}`}
-                      onClick={() => restoreVersion(version)}
-                    >
-                      <b>{new Date(version.savedAt).toLocaleString("zh-CN")}</b>
-                      <span>
-                        {version.wordCount.toLocaleString()} 字 ·
-                        点击恢复到编辑器
-                      </span>
-                    </button>
-                  ))
+                  history.map((version) => {
+                    const latest = savedChapters.find((chapter) => chapter.id === version.id);
+                    return <article key={version.savedAt} className="handoff-history-row">
+                      <button onClick={() => restoreVersion(version)}>
+                        <b>{copy.version(version.savedAt)}</b>
+                        <span>{version.wordCount.toLocaleString()} 字 · 点击恢复到编辑器</span>
+                      </button>
+                      {latest && latest.savedAt !== version.savedAt && <button
+                        onClick={() => compareHistory(version, latest)}>{copy.historicalImpact}</button>}
+                    </article>;
+                  })
                 ) : (
                   <p>保存正文后，这里会保留最近 30 个版本。</p>
                 )}

@@ -11,6 +11,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { ChatPanel } from "./ChatPanel";
 import { ComfortableEditor } from "./ComfortableEditor";
+import { ChapterHandoff, ForeshadowingSection, HandoffSections, useHandoffUpdates, type HistoryComparison } from "./HandoffSections";
+import { confirmedStoryFacts } from "../services/serialHandoff";
+import type { WritingPosition } from "../types/serialHandoff";
 import { InsightContent } from "./InsightContent";
 import { RelationshipGraph } from "./RelationshipGraph";
 import { ToolButton } from "./ToolButton";
@@ -87,6 +90,9 @@ export function WritingView({
   onMemoryEdit,
   onDismissCheck,
   onOpenEvidence,
+  restorePosition,
+  onPosition,
+  historyComparison,
 }: {
   activeChapter: number;
   chapterTitle: string;
@@ -116,6 +122,9 @@ export function WritingView({
   onMemoryEdit: (memoryId: string, title: string, detail: string) => void;
   onDismissCheck: (checkId: string) => void;
   onOpenEvidence: (evidence: StoryEvidence) => void;
+  restorePosition: WritingPosition | null;
+  onPosition: (position: WritingPosition) => void;
+  historyComparison?: HistoryComparison & { key: number };
 }) {
   const [openMenu, setOpenMenu] = useState<"style" | "font" | "size" | null>(
     null,
@@ -123,6 +132,7 @@ export function WritingView({
   const [assistantMode, setAssistantMode] = useState<
     "analysis" | "continuation" | null
   >(null);
+  useHandoffUpdates(project?.id);
   const toolbarRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const close = (event: MouseEvent) => {
@@ -262,6 +272,8 @@ export function WritingView({
           draft={draft}
           setDraft={setDraft}
           preferences={editorPreferences}
+          restorePosition={restorePosition}
+          onPosition={onPosition}
         />
         <div className="editor-footer">
           <span>
@@ -308,10 +320,18 @@ export function WritingView({
             analysis={storyAnalysis}
             agentBusy={agentBusy}
             onRunAgent={onRunAgent}
-            activeChapter={activeChapter}
             guide={chapterGuide}
             onGuideChange={onChapterGuideChange}
-            savedChapters={savedChapters}
+            chapterHandoff={project && activeChapter ? <ChapterHandoff
+              key={activeChapter} project={project} chapterId={activeChapter} draft={draft} onOpen={onOpenEvidence} /> : undefined}
+            handoffSections={project && activeChapter ? <HandoffSections
+              key={`${activeChapter}:${historyComparison?.key ?? ""}`}
+              project={project} chapterId={activeChapter}
+              config={modelConfig} comparison={historyComparison} onOpen={onOpenEvidence} /> : undefined}
+            confirmedFacts={project ? confirmedStoryFacts(project.id) : []}
+            foreshadowing={project && activeChapter ? <ForeshadowingSection key={activeChapter}
+              project={project} saved={savedChapters.find(({ id }) => id === activeChapter)}
+              onOpen={onOpenEvidence} /> : undefined}
             onMemoryStatusChange={onMemoryStatusChange}
             onMemoryEdit={onMemoryEdit}
             onDismissCheck={onDismissCheck}
