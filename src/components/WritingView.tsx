@@ -153,8 +153,7 @@ export function WritingView({
     <div className="writing-layout">
       <section className="editor-zone">
         <div className="editor-breadcrumb">
-          <span>第一卷 · 回城</span>
-          <span>/</span>
+          {project && <><span>{project.title}</span><span>/</span></>}
           <strong>
             第{activeChapter || "—"}章 {chapterTitle}
           </strong>

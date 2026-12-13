@@ -164,6 +164,9 @@ function App() {
   const [history, setHistory] = useState<ChapterVersion[]>([]);
   const [creationMode, setCreationMode] = useState<CreationMode>(null);
   const [creationTitle, setCreationTitle] = useState("");
+  const creationDialog = useRef<HTMLDialogElement>(null);
+  const creationInput = useRef<HTMLInputElement>(null);
+  const creationTrigger = useRef<HTMLButtonElement>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfig>(readModelConfig);
   const [savedChapters, setSavedChapters] = useState<SavedChapter[]>(() =>
     readSavedChapters(initialProjectId),
@@ -673,6 +676,26 @@ function App() {
     );
   };
 
+  useEffect(() => {
+    const dialog = creationDialog.current;
+    if (!creationMode || !dialog) return;
+    dialog.showModal();
+    creationInput.current?.focus();
+    return () => dialog.close();
+  }, [creationMode]);
+
+  const openCreation = (mode: "project" | "chapter", trigger: HTMLButtonElement) => {
+    creationTrigger.current = trigger;
+    setCreationTitle("");
+    setCreationMode(mode);
+  };
+
+  const dismissCreation = () => {
+    creationDialog.current?.close();
+    setCreationMode(null);
+    creationTrigger.current?.focus();
+  };
+
   const createItem = () => {
     const title = creationTitle.trim();
     if (!title) return;
@@ -937,10 +960,7 @@ function App() {
         <aside className="sidebar">
           <button
             className="new-project"
-            onClick={() => {
-              setCreationMode("project");
-              setCreationTitle("");
-            }}
+            onClick={(event) => openCreation("project", event.currentTarget)}
           >
             <Plus size={17} weight="bold" />
             新建作品
@@ -982,13 +1002,6 @@ function App() {
               {activeProject?.chapters.length || 0}
             </span>
           </button>
-          <button className="tree-row indent">
-            <CaretDown size={15} />
-            <span>第一卷 · 回城</span>
-            <span className="tree-count">
-              {activeProject?.chapters.length || 0}
-            </span>
-          </button>
           {activeProject?.chapters.map((chapter) => (
             <button
               className={`chapter-row ${chapter.id === activeChapter ? "selected" : ""}`}
@@ -1003,10 +1016,7 @@ function App() {
           ))}
           <button
             className="add-chapter"
-            onClick={() => {
-              setCreationMode("chapter");
-              setCreationTitle("");
-            }}
+            onClick={(event) => openCreation("chapter", event.currentTarget)}
           >
             <Plus size={15} />
             添加章节
@@ -1029,7 +1039,14 @@ function App() {
           {view === "write" && !activeChapter ? (
             <section className="handoff-chapter-list">
               <h2 tabIndex={-1} ref={chapterListTitle}>{copy.chapters}</h2>
-              {activeProject?.chapters.length ? <p>{copy.noChapter}</p> : null}
+              {activeProject?.chapters.length ? <p>{copy.noChapter}</p> : (
+                <>
+                  <p>添加第一章，开始写作。</p>
+                  <button className="primary-action" onClick={(event) => openCreation("chapter", event.currentTarget)}>
+                    添加第一章
+                  </button>
+                </>
+              )}
               {activeProject?.chapters.map((chapter) => <button className="chapter-row" key={chapter.id}
                 onClick={() => selectChapter(chapter)}>{copy.chapter(chapter.id, chapter.title)}</button>)}
             </section>
@@ -1299,18 +1316,19 @@ function App() {
           </div>
         )}
         {creationMode && (
-          <div
-            className="modal-backdrop"
-            role="presentation"
-            onMouseDown={() => setCreationMode(null)}
+          <dialog
+            ref={creationDialog}
+            className="creation-dialog"
+            aria-labelledby="create-title"
+            onCancel={(event) => {
+              event.preventDefault();
+              dismissCreation();
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) dismissCreation();
+            }}
           >
-            <section
-              className="create-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="create-title"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
+            <section className="create-modal">
               <header>
                 <div>
                   <span>
@@ -1322,18 +1340,20 @@ function App() {
                       : "给章节取个名字"}
                   </h2>
                 </div>
-                <button onClick={() => setCreationMode(null)} aria-label="关闭">
+                <button onClick={dismissCreation} aria-label="关闭">
                   <X size={19} />
                 </button>
               </header>
               <label>
                 名称
                 <input
-                  autoFocus
+                  ref={creationInput}
                   value={creationTitle}
                   onChange={(event) => setCreationTitle(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") createItem();
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                      createItem();
+                    }
                   }}
                   placeholder={
                     creationMode === "project"
@@ -1345,7 +1365,7 @@ function App() {
               <footer>
                 <button
                   className="secondary-action"
-                  onClick={() => setCreationMode(null)}
+                  onClick={dismissCreation}
                 >
                   取消
                 </button>
@@ -1358,7 +1378,7 @@ function App() {
                 </button>
               </footer>
             </section>
-          </div>
+          </dialog>
         )}
       </div>
     </main>

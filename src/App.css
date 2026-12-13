@@ -65,3 +65,5 @@
 .handoff-version mark { background: #ebd9aa; color: #382f1c; }
 .handoff-history-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; }
 .handoff-chapter-list { padding: 24px; overflow: auto; }
+.creation-dialog { border: 0; padding: 0; border-radius: 11px; background: transparent; color: inherit; }
+.creation-dialog::backdrop { background: rgba(29, 38, 32, .42); }

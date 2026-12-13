@@ -82,6 +82,36 @@ async function expectPosition(page: Page, offset: number, scrollTop: number) {
   })).toEqual({ offset, scrollTop });
 }
 
+test("creates an empty work and continues into its first chapter", async ({ page }) => {
+  await openWorkbench(page);
+  const newWork = page.getByRole("button", { name: "新建作品" });
+  await newWork.click();
+  const newWorkDialog = page.getByRole("dialog", { name: "给作品取个名字" });
+  await expect(newWorkDialog.getByRole("textbox", { name: "名称" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(newWorkDialog).toHaveCount(0);
+  await expect(newWork).toBeFocused();
+
+  await newWork.click();
+  await newWorkDialog.getByRole("textbox", { name: "名称" }).fill("长安夜航");
+  await newWorkDialog.getByRole("button", { name: "创建作品" }).click();
+  await expect(newWorkDialog).toHaveCount(0);
+  const workSwitcher = page.getByRole("combobox", { name: "切换作品" });
+  await expect(workSwitcher.locator("option:checked")).toHaveText("长安夜航");
+
+  await page.getByRole("button", { name: "添加第一章" }).click();
+  const newChapter = page.getByRole("dialog", { name: "给章节取个名字" });
+  await newChapter.getByRole("textbox", { name: "名称" }).fill("旧信");
+  await newChapter.getByRole("textbox", { name: "名称" }).press("Enter");
+  await expect(newChapter).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "第1章 旧信" })).toBeVisible();
+  await expect(page.getByText("第一卷 · 回城", { exact: true })).toHaveCount(0);
+  await saveDraft(page, "开篇正文。");
+  await page.reload();
+  await expect(workSwitcher.locator("option:checked")).toHaveText("长安夜航");
+  await expect(editor(page)).toHaveText("开篇正文。");
+});
+
 test("reopens each work at its own chapter, caret and scroll position", async ({ page }) => {
   const longBody = Array.from({ length: 100 }, (_, i) => `第${i + 1}行，潮水拍过长长的堤岸。`).join("\n");
   await openWorkbench(page, [saved(28, "灯火在旧堤尽头熄灭。"), saved(29, longBody)], {

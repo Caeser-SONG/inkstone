@@ -220,7 +220,6 @@ export function ComfortableEditor({
     >
       <article className="paper" aria-label="小说正文编辑器">
         <header className="chapter-heading">
-          <span>第一卷 · 回城</span>
           <h1>
             第{activeChapter || "—"}章 {chapterTitle}
           </h1>
