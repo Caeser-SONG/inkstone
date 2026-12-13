@@ -1,6 +1,5 @@
 import {
   CaretDown,
-  ChatCircleDots,
   Check,
   ListBullets,
   MagicWand,
@@ -293,64 +292,61 @@ export function WritingView({
           </div>
         </div>
       </section>
-      <aside className="insight-panel">
-        <div className="panel-tabs">
+      <aside className="insight-panel" aria-label="章节侧栏">
+        <div className="panel-tabs" data-view={rightPanel} role="group" aria-label="侧栏视图">
           <button
             className={rightPanel === "insight" ? "selected" : ""}
+            aria-pressed={rightPanel === "insight"}
             onClick={() => setRightPanel("insight")}
           >
             本章洞察
           </button>
           <button
             className={rightPanel === "graph" ? "selected" : ""}
+            aria-pressed={rightPanel === "graph"}
             onClick={() => setRightPanel("graph")}
           >
             关系图
           </button>
-          <ToolButton
-            icon={ChatCircleDots}
-            label="打开 AI 对话"
-            active={chatOpen}
-            onClick={() => setChatOpen(!chatOpen)}
-          />
         </div>
-        {rightPanel === "insight" ? (
-          <InsightContent
-            analysis={storyAnalysis}
-            agentBusy={agentBusy}
-            onRunAgent={onRunAgent}
-            guide={chapterGuide}
-            onGuideChange={onChapterGuideChange}
-            chapterHandoff={project && activeChapter ? <ChapterHandoff
-              key={activeChapter} project={project} chapterId={activeChapter} draft={draft} onOpen={onOpenEvidence} /> : undefined}
-            handoffSections={project && activeChapter ? <HandoffSections
-              key={`${activeChapter}:${historyComparison?.key ?? ""}`}
-              project={project} chapterId={activeChapter}
-              config={modelConfig} comparison={historyComparison} onOpen={onOpenEvidence} /> : undefined}
-            confirmedFacts={project ? confirmedStoryFacts(project.id) : []}
-            foreshadowing={project && activeChapter ? <ForeshadowingSection key={activeChapter}
-              project={project} saved={savedChapters.find(({ id }) => id === activeChapter)}
-              onOpen={onOpenEvidence} /> : undefined}
-            onMemoryStatusChange={onMemoryStatusChange}
-            onMemoryEdit={onMemoryEdit}
-            onDismissCheck={onDismissCheck}
-            onOpenEvidence={onOpenEvidence}
-          />
-        ) : (
-          <RelationshipGraph analysis={storyAnalysis} />
-        )}
-        {chatOpen && (
-          <ChatPanel
-            onClose={() => setChatOpen(false)}
-            config={modelConfig}
-            project={project}
-            chapters={savedChapters}
-            analysis={storyAnalysis}
-            library={library}
-            skills={skills}
-            charter={charter}
-          />
-        )}
+        <div className="insight-scroll" role="region" aria-label="侧栏内容" tabIndex={0}>
+          {rightPanel === "insight" ? (
+            <InsightContent
+              analysis={storyAnalysis}
+              agentBusy={agentBusy}
+              onRunAgent={onRunAgent}
+              guide={chapterGuide}
+              onGuideChange={onChapterGuideChange}
+              chapterHandoff={project && activeChapter ? <ChapterHandoff
+                key={activeChapter} project={project} chapterId={activeChapter} draft={draft} onOpen={onOpenEvidence} /> : undefined}
+              handoffSections={project && activeChapter ? <HandoffSections
+                key={`${activeChapter}:${historyComparison?.key ?? ""}`}
+                project={project} chapterId={activeChapter}
+                config={modelConfig} comparison={historyComparison} onOpen={onOpenEvidence} /> : undefined}
+              confirmedFacts={project ? confirmedStoryFacts(project.id) : []}
+              foreshadowing={project && activeChapter ? <ForeshadowingSection key={activeChapter}
+                project={project} saved={savedChapters.find(({ id }) => id === activeChapter)}
+                onOpen={onOpenEvidence} /> : undefined}
+              onMemoryStatusChange={onMemoryStatusChange}
+              onMemoryEdit={onMemoryEdit}
+              onDismissCheck={onDismissCheck}
+              onOpenEvidence={onOpenEvidence}
+            />
+          ) : (
+            <RelationshipGraph analysis={storyAnalysis} />
+          )}
+        </div>
+        <ChatPanel
+          expanded={chatOpen}
+          onExpandedChange={setChatOpen}
+          config={modelConfig}
+          project={project}
+          chapters={savedChapters}
+          analysis={storyAnalysis}
+          library={library}
+          skills={skills}
+          charter={charter}
+        />
       </aside>
       {assistantMode && (
         <WritingAssistantModal

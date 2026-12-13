@@ -82,6 +82,148 @@ async function expectPosition(page: Page, offset: number, scrollTop: number) {
   })).toEqual({ offset, scrollTop });
 }
 
+test("confirms chapter deletion, preserves an unrelated draft and never reuses its ID", async ({ page }) => {
+  await openWorkbench(page, [], { otherChapters: [saved(1, "保留正文。"), saved(2, "归档正文。")] });
+  await page.getByRole("combobox", { name: "切换作品" }).selectOption(hill.id);
+  const sidebar = page.locator(".sidebar");
+  const first = sidebar.getByRole("button", { name: "第1章 潮汐 1", exact: true });
+  const second = sidebar.getByRole("button", { name: "第2章 潮汐 2", exact: true });
+  await first.click();
+  await editor(page).fill("未保存的新稿。");
+
+  async function openDelete(chapter: Locator) {
+    await chapter.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "删除章节" }).click();
+    return page.getByRole("dialog", { name: "删除章节" });
+  }
+
+  const dialog = await openDelete(second);
+  await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(second).toBeVisible();
+  await openDelete(second);
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(second).toHaveCount(0);
+  await expect(editor(page)).toHaveText("未保存的新稿。");
+  await saveDraft(page, "已保存的新稿。");
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+
+  await openDelete(first);
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await page.getByRole("button", { name: "添加第一章" }).click();
+  const create = page.getByRole("dialog", { name: "给章节取个名字" });
+  await create.getByRole("textbox", { name: "名称" }).fill("新章");
+  await create.getByRole("button", { name: "添加章节" }).click();
+  await expect(sidebar.getByRole("button", { name: "第3章 新章", exact: true })).toBeVisible();
+  await expect(editor(page)).toBeEmpty();
+});
+
+test("eases mouse-wheel scrolling and sizes the scrollbar to each chapter", async ({ page }) => {
+  const longBody = Array.from({ length: 100 }, (_, index) => `第${index + 1}行，潮水拍过长长的堤岸。`).join("\n");
+  await openWorkbench(page, [saved(1, longBody), saved(2, "短章。")]);
+  const sidebar = page.locator(".sidebar");
+  const viewport = page.locator(".writing-viewport");
+  await sidebar.getByRole("button", { name: "第1章 潮汐 1", exact: true }).click();
+  const longHeight = await viewport.evaluate((element) => element.scrollHeight);
+  const samplesPromise = viewport.evaluate((element) => new Promise<number[]>((resolve) => {
+    const samples: number[] = [];
+    const record = () => samples.push(element.scrollTop);
+    element.addEventListener("scroll", record);
+    window.setTimeout(() => { element.removeEventListener("scroll", record); resolve(samples); }, 700);
+  }));
+  await viewport.hover();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(600);
+  const samples = await samplesPromise;
+  expect(samples.filter((offset) => offset > 0 && offset < 600).length).toBeGreaterThan(2);
+
+  await sidebar.getByRole("button", { name: "第2章 潮汐 2", exact: true }).click();
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  expect(await viewport.evaluate((element) => element.scrollHeight)).toBeLessThan(longHeight / 2);
+  await sidebar.getByRole("button", { name: "第1章 潮汐 1", exact: true }).click();
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(600);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await viewport.evaluate((element) => element.dispatchEvent(new WheelEvent("wheel", {
+    deltaY: 50, cancelable: true,
+  })))).toBe(true);
+});
+
+test("keeps the writing partner composer visible while chapter content scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openWorkbench(page, [saved(1, "旧稿。")]);
+  await page.locator(".sidebar").getByRole("button", { name: "第1章 潮汐 1", exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "章节侧栏" });
+  const composer = sidebar.getByRole("textbox", { name: "与写作搭档对话" });
+  const transcript = sidebar.getByRole("log", { name: "对话记录" });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(transcript).toBeHidden();
+  await expect(sidebar.locator(".summary-card")).toBeHidden();
+
+  await sidebar.getByRole("button", { name: "本章驾驶舱" }).click();
+  await sidebar.getByText("故事资料", { exact: true }).click();
+  await expect(sidebar.locator(".summary-card")).toBeVisible();
+  const originalBounds = await composer.boundingBox();
+  const scrolled = await sidebar.getByRole("region", { name: "侧栏内容" }).evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  expect(await composer.boundingBox()).toEqual(originalBounds);
+
+  await composer.fill("检查人物动机");
+  await composer.press("Enter");
+  await expect(transcript).toContainText("检查人物动机");
+  await expect(transcript).toContainText("请先在模型设置中配置 API Key 并选择模型。");
+  await sidebar.getByRole("button", { name: "关系图" }).click();
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(transcript).toContainText("检查人物动机");
+  await sidebar.getByRole("button", { name: "写作搭档" }).click();
+  await expect(transcript).toBeHidden();
+  await expect(composer).toBeInViewport({ ratio: 1 });
+});
+
+test("offers work and chapter actions without switching chapters on right-click", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openWorkbench(page);
+  const workTrigger = page.getByRole("button", { name: "作品菜单：海港" });
+  await workTrigger.click();
+  const workMenu = page.getByRole("menu", { name: "海港" });
+  await expect(workMenu.getByRole("menuitem", { name: "添加章节" })).toBeFocused();
+  await workTrigger.click();
+  await expect(workMenu).toHaveCount(0);
+  await workTrigger.click();
+  await page.keyboard.press("Escape");
+  await expect(workTrigger).toBeFocused();
+
+  const sidebar = page.locator(".sidebar");
+  await sidebar.click({ button: "right", position: { x: 5, y: 5 } });
+  await expect(workMenu.getByRole("menuitem", { name: "导出作品 Markdown" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await sidebar.getByRole("button", { name: "故事线" }).click({ button: "right" });
+  await expect(workMenu.getByRole("menuitem", { name: "添加章节" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await sidebar.getByRole("button", { name: "第1章 潮汐 1", exact: true }).click();
+  await editor(page).fill("保留当前草稿。");
+  const otherChapter = sidebar.getByRole("button", { name: "第2章 潮汐 2", exact: true });
+  await otherChapter.click({ button: "right" });
+  const chapterMenu = page.getByRole("menu", { name: /第2章.*潮汐 2/ });
+  await expect(chapterMenu.getByRole("menuitem", { name: "打开章节" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  const history = page.getByRole("dialog", { name: "潮汐 2" });
+  await expect(history).toBeVisible();
+  await history.getByRole("button", { name: "关闭" }).click();
+  await expect(editor(page)).toHaveText("保留当前草稿。");
+
+  await otherChapter.focus();
+  await page.keyboard.press("Shift+F10");
+  await chapterMenu.getByRole("menuitem", { name: "复制章节标题" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("潮汐 2");
+});
+
 test("creates an empty work and continues into its first chapter", async ({ page }) => {
   await openWorkbench(page);
   const newWork = page.getByRole("button", { name: "新建作品" });
@@ -106,7 +248,17 @@ test("creates an empty work and continues into its first chapter", async ({ page
   await expect(newChapter).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "第1章 旧信" })).toBeVisible();
   await expect(page.getByText("第一卷 · 回城", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".sidebar-bottom").getByRole("button")).toHaveCount(1);
+  await page.getByRole("button", { name: "17", exact: true }).click();
+  await page.getByRole("button", { name: "20 px", exact: true }).click();
+  await page.getByRole("button", { name: "宋体", exact: true }).click();
+  await page.getByRole("button", { name: "楷体", exact: true }).click();
+  const placeholder = page.getByText("开始写作…", { exact: true });
+  await expect(placeholder).toHaveCSS("font-size", "20px");
+  await expect(placeholder).toHaveCSS("font-family", await editor(page).evaluate((element) => getComputedStyle(element).fontFamily));
+  await expect(placeholder).toHaveCSS("line-height", await editor(page).evaluate((element) => getComputedStyle(element).lineHeight));
   await saveDraft(page, "开篇正文。");
+  await expect(placeholder).toHaveCount(0);
   await page.reload();
   await expect(workSwitcher.locator("option:checked")).toHaveText("长安夜航");
   await expect(editor(page)).toHaveText("开篇正文。");

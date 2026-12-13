@@ -1,4 +1,5 @@
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
+import { SelectField } from "./components/SelectField";
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookBookmark,
   BookOpen,
@@ -7,6 +8,7 @@ import {
   CheckCircle,
   ClockCounterClockwise,
   Compass,
+  Copy,
   Export,
   FileArrowUp,
   FolderOpen,
@@ -14,10 +16,13 @@ import {
   NotePencil,
   Plus,
   Sparkle,
+  Trash,
   UsersThree,
   UsersFour,
   X,
 } from "@phosphor-icons/react";
+import { ContextMenu, type MenuAnchor } from "./components/ContextMenu";
+import { DeleteChapterDialog } from "./components/DeleteChapterDialog";
 import { CreativeWorkshop } from "./components/CreativeWorkshop";
 import { CreativeCharterModal } from "./components/CreativeCharterModal";
 import { ModelSettings } from "./components/ModelSettings";
@@ -32,6 +37,8 @@ import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
 import { WritingView } from "./components/WritingView";
 import { initialDraft } from "./data/demo";
 import { generateNovelContinuation } from "./services/model";
+import { resolveModelSettings, type EnvironmentKeys } from "./services/modelProviders";
+import { readModelEnvironment } from "./services/modelTransport";
 import { importTextFile } from "./services/importText";
 import { analyzeSavedChapters, fallbackAnalysis } from "./services/storyAgent";
 import { analyzeSaveReport, recordChapterSave, restoreWritingPosition, saveWritingPosition } from "./services/serialHandoff";
@@ -74,7 +81,6 @@ import type {
   ChapterVersion,
   CreativeCharter,
   EditorPreferences,
-  ModelConfig,
   NovelProject,
   SavedChapter,
   StoryAnalysis,
@@ -90,6 +96,7 @@ import "./App.css";
 
 type IconType = typeof BookOpen;
 type CreationMode = "project" | "chapter" | null;
+type WorkspaceMenu = MenuAnchor & { chapter?: Chapter };
 
 const navItems: { label: string; icon: IconType; view: View }[] = [
   { label: "写作", icon: NotePencil, view: "write" },
@@ -147,14 +154,18 @@ function App() {
   const [historyComparison, setHistoryComparison] = useState<HistoryComparison & { key: number }>();
   const comparisonKey = useRef(0);
   const chapterListTitle = useRef<HTMLHeadingElement>(null);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
   const [rightPanel, setRightPanel] = useState<"insight" | "graph">("insight");
   const [aiBusy, setAiBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [charterOpen, setCharterOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyChapter, setHistoryChapter] = useState<Chapter>();
+  const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>();
+  const [chapterToDelete, setChapterToDelete] = useState<Chapter>();
+  const sidebarProjectMenu = useRef<HTMLButtonElement>(null);
+  const closeWorkspaceMenu = useCallback(() => setWorkspaceMenu(undefined), []);
   const [writingHistoryOpen, setWritingHistoryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -167,7 +178,13 @@ function App() {
   const creationDialog = useRef<HTMLDialogElement>(null);
   const creationInput = useRef<HTMLInputElement>(null);
   const creationTrigger = useRef<HTMLButtonElement>(null);
-  const [modelConfig, setModelConfig] = useState<ModelConfig>(readModelConfig);
+  const [modelSettings, setModelSettings] = useState(readModelConfig);
+  const [modelEnvironment, setModelEnvironment] = useState<EnvironmentKeys>({});
+  const modelConfig = useMemo(() => {
+    const resolved = resolveModelSettings(modelSettings, modelEnvironment);
+    // A detected key can list models before the author has picked one.
+    return resolved.model ? resolved : { ...resolved, apiKey: "" };
+  }, [modelSettings, modelEnvironment]);
   const [savedChapters, setSavedChapters] = useState<SavedChapter[]>(() =>
     readSavedChapters(initialProjectId),
   );
@@ -211,9 +228,11 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void initializePersistentStorage()
-      .then((location) => {
+    void Promise.all([initializePersistentStorage(), readModelEnvironment()])
+      .then(([location, environment]) => {
         if (cancelled) return;
+        setModelSettings(readModelConfig());
+        setModelEnvironment(environment);
         const nextProjects = readProjects();
         const nextProjectId = readActiveProjectId(nextProjects);
         const nextProject =
@@ -408,8 +427,8 @@ function App() {
     saveProjects(nextProjects);
   };
 
-  const selectChapter = (chapter: Chapter) => {
-    if (activeWritingSession?.status === "running") {
+  const selectChapter = (chapter: Chapter, pauseSession = true) => {
+    if (pauseSession && activeWritingSession?.status === "running") {
       const paused = {
         ...activeWritingSession,
         accruedSeconds: getActiveWritingSeconds(activeWritingSession),
@@ -518,7 +537,7 @@ function App() {
 
   const generateContinuation = async () => {
     if (!modelConfig.apiKey.trim()) {
-      setNotice("请先在模型与偏好设置中配置 API Key，续写不会修改正文。");
+      setNotice("请先在模型与偏好设置中配置 API Key 并选择模型，续写不会修改正文。");
       return;
     }
     setAiBusy(true);
@@ -599,26 +618,28 @@ function App() {
     }
   };
 
-  const openHistory = () => {
-    if (!activeProject || !currentChapter) {
+  const openHistory = (chapter = currentChapter) => {
+    if (!activeProject || !chapter) {
       setNotice("请先添加并保存一个章节。");
       return;
     }
-    setHistory(readChapterHistory(activeProject.id, currentChapter.id));
-    setHistoryOpen(true);
+    setHistory(readChapterHistory(activeProject.id, chapter.id));
+    setHistoryChapter(chapter);
   };
 
   const compareHistory = (before: ChapterVersion, after: SavedChapter) => {
+    if (historyChapter && historyChapter.id !== activeChapter) selectChapter(historyChapter);
     comparisonKey.current += 1;
     setHistoryComparison({ before, after, key: comparisonKey.current });
-    setHistoryOpen(false);
+    setHistoryChapter(undefined);
     setRightPanel("insight");
     setView("write");
   };
 
   const restoreVersion = (version: ChapterVersion) => {
+    if (historyChapter && historyChapter.id !== activeChapter) selectChapter(historyChapter);
     setDraft(version.content);
-    setHistoryOpen(false);
+    setHistoryChapter(undefined);
     setNotice("已恢复历史版本到编辑器，请确认后点击保存。");
   };
 
@@ -696,6 +717,44 @@ function App() {
     creationTrigger.current?.focus();
   };
 
+  function openPointerMenu(event: React.MouseEvent<HTMLElement>, trigger: HTMLButtonElement, chapter?: Chapter) {
+    event.preventDefault();
+    setWorkspaceMenu({ trigger, x: event.clientX, y: event.clientY, chapter });
+  }
+
+  const menuTrigger = (chapter?: Chapter) => ({
+    onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+      openPointerMenu(event, event.currentTarget, chapter);
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      event.preventDefault();
+      openAnchoredMenu(event.currentTarget, chapter);
+    },
+  });
+
+  function openAnchoredMenu(trigger: HTMLButtonElement, chapter?: Chapter) {
+    const bounds = trigger.getBoundingClientRect();
+    setWorkspaceMenu({ trigger, x: bounds.left, y: bounds.bottom + 4, chapter });
+  }
+
+  function toggleProjectMenu(trigger: HTMLButtonElement) {
+    if (workspaceMenu?.trigger === trigger) {
+      trigger.focus({ preventScroll: true });
+      closeWorkspaceMenu();
+    }
+    else openAnchoredMenu(trigger);
+  }
+
+  async function copyChapterTitle(chapter: Chapter) {
+    try {
+      await navigator.clipboard.writeText(chapter.title);
+      setNotice("已复制章节标题。");
+    } catch {
+      setNotice("无法访问剪贴板，未能复制章节标题。");
+    }
+  }
+
   const createItem = () => {
     const title = creationTitle.trim();
     if (!title) return;
@@ -732,7 +791,7 @@ function App() {
     }
     if (creationMode === "chapter" && activeProject) {
       const chapter: Chapter = {
-        id: Math.max(0, ...activeProject.chapters.map((item) => item.id)) + 1,
+        id: Math.max(0, ...activeProject.chapters.map((item) => item.id), ...(activeProject.deletedChapterIds ?? [])) + 1,
         title,
         words: "草稿",
         status: "draft",
@@ -748,6 +807,44 @@ function App() {
       setView("write");
       setNotice(`已添加第${chapter.id}章「${title}」。`);
     }
+  };
+
+  const deleteChapter = async (chapter: Chapter) => {
+    if (!activeProject || savingRef.current || aiBusy || importing) {
+      throw new Error("请等待当前保存、续写或导入完成，再删除章节。");
+    }
+    const currentProjects = readProjects();
+    const project = currentProjects.find(({ id }) => id === activeProject.id);
+    const index = project?.chapters.findIndex(({ id }) => id === chapter.id) ?? -1;
+    if (!project || index < 0) throw new Error("找不到该章节。");
+    const nextProject = {
+      ...project,
+      chapters: project.chapters.filter(({ id }) => id !== chapter.id),
+      deletedChapterIds: [...(project.deletedChapterIds ?? []), chapter.id],
+    };
+    const nextProjects = currentProjects.map((item) => item.id === nextProject.id ? nextProject : item);
+    await saveProjects(nextProjects);
+    setProjects(nextProjects);
+    setSavedChapters(readSavedChapters(project.id));
+    setStoryAnalysis(readStoryAnalysis(project.id));
+    if (activeChapter === chapter.id) {
+      const neighbor = nextProject.chapters[index] ?? nextProject.chapters[index - 1];
+      if (neighbor) selectChapter(neighbor, activeWritingSession?.chapterId !== chapter.id);
+      else {
+        setActiveChapter(0);
+        setDraft("");
+        setRestorePosition(null);
+        setHistoryComparison(undefined);
+        setChapterGuide(emptyChapterGuide(0));
+        setView("write");
+      }
+    }
+    if (activeWritingSession?.chapterId === chapter.id) {
+      saveActiveWritingSession(project.id, null);
+      setActiveWritingSession(null);
+    }
+    setChapterToDelete(undefined);
+    setNotice(`已删除第${chapter.id}章「${chapter.title}」。`);
   };
 
   const currentSkills = availableSkills(skills);
@@ -872,10 +969,12 @@ function App() {
     return decision.id;
   };
 
+  const menuChapter = workspaceMenu?.chapter;
+
   if (!repositoryLocation)
     return (
       <main className="repository-loading">
-        <BookOpen size={24} weight="fill" />
+        <img src={`${import.meta.env.BASE_URL}inkstone.svg`} width={32} height={32} alt="" />
         <strong>正在打开本地作品库…</strong>
         <span>首次启动会将已有作品迁移到 SQLite。</span>
       </main>
@@ -890,11 +989,16 @@ function App() {
           <span />
         </div>
         <div className="workspace-name">
-          <BookOpen size={19} weight="fill" />
+          <img src={`${import.meta.env.BASE_URL}inkstone.svg`} width={24} height={24} alt="" />
           <span>墨舟</span>
           <span className="workspace-separator">/</span>
-          <strong>{activeProject?.title}</strong>
-          <CaretDown size={14} />
+          {activeProject && <button type="button" className="workspace-menu-trigger"
+            aria-label={`作品菜单：${activeProject.title}`} aria-haspopup="menu" data-menu-toggle
+            aria-expanded={workspaceMenu?.trigger.classList.contains("workspace-menu-trigger") ?? false}
+            {...menuTrigger()} onClick={(event) => toggleProjectMenu(event.currentTarget)}>
+            <strong>{activeProject.title}</strong>
+            <CaretDown size={14} />
+          </button>}
         </div>
         <div className="topbar-actions">
           <button
@@ -933,7 +1037,7 @@ function App() {
             onEnd={endWritingSession}
             onOpenHistory={() => setWritingHistoryOpen(true)}
           />
-          <button className="quiet-action" onClick={openHistory}>
+          <button className="quiet-action" onClick={() => openHistory()}>
             <ClockCounterClockwise size={17} />
             历史
           </button>
@@ -957,7 +1061,12 @@ function App() {
         </div>
       </header>
       <div className="workbench">
-        <aside className="sidebar">
+        <aside className="sidebar" onContextMenu={(event) => {
+          // A chapter or project row already supplied its own actions.
+          if (!event.defaultPrevented && sidebarProjectMenu.current) {
+            openPointerMenu(event, sidebarProjectMenu.current);
+          }
+        }}>
           <button
             className="new-project"
             onClick={(event) => openCreation("project", event.currentTarget)}
@@ -965,7 +1074,7 @@ function App() {
             <Plus size={17} weight="bold" />
             新建作品
           </button>
-          <select
+          <SelectField
             className="project-switcher"
             value={activeProject?.id}
             onChange={(event) => selectProject(event.target.value)}
@@ -976,7 +1085,7 @@ function App() {
                 {project.title}
               </option>
             ))}
-          </select>
+          </SelectField>
           <nav aria-label="工作区导航">
             {navItems.map(({ label, icon: Icon, view: itemView }) => (
               <button
@@ -994,7 +1103,8 @@ function App() {
           </nav>
           <div className="sidebar-rule" />
           <div className="project-label">本书结构</div>
-          <button className="tree-row open">
+          <button className="tree-row open" ref={sidebarProjectMenu} {...menuTrigger()}
+            aria-haspopup="menu" data-menu-toggle onClick={(event) => toggleProjectMenu(event.currentTarget)}>
             <CaretDown size={15} />
             <BookOpen size={16} weight="fill" />
             {activeProject?.title}
@@ -1007,6 +1117,8 @@ function App() {
               className={`chapter-row ${chapter.id === activeChapter ? "selected" : ""}`}
               key={chapter.id}
               onClick={() => selectChapter(chapter)}
+              {...menuTrigger(chapter)}
+              aria-haspopup="menu"
             >
               <span className={`chapter-state ${chapter.status}`} />
               <span>
@@ -1027,11 +1139,8 @@ function App() {
               onClick={() => setSettingsOpen(true)}
             >
               <span className="status-dot" />
-              {modelConfig.model}
+              {modelConfig.model || "选择模型"}
               <CaretDown size={13} />
-            </button>
-            <button className="profile-button" aria-label="账户">
-              陆
             </button>
           </div>
         </aside>
@@ -1048,7 +1157,9 @@ function App() {
                 </>
               )}
               {activeProject?.chapters.map((chapter) => <button className="chapter-row" key={chapter.id}
-                onClick={() => selectChapter(chapter)}>{copy.chapter(chapter.id, chapter.title)}</button>)}
+                onClick={() => selectChapter(chapter)} {...menuTrigger(chapter)} aria-haspopup="menu">
+                {copy.chapter(chapter.id, chapter.title)}
+              </button>)}
             </section>
           ) : view === "write" ? (
             <WritingView
@@ -1109,6 +1220,26 @@ function App() {
             />
           )}
         </section>
+        {workspaceMenu && activeProject && <ContextMenu
+          anchor={workspaceMenu}
+          label={menuChapter ? copy.chapter(menuChapter.id, menuChapter.title) : activeProject.title}
+          actions={menuChapter ? [
+            { label: "打开章节", icon: NotePencil, run: () => {
+              if (menuChapter.id !== activeChapter) selectChapter(menuChapter);
+              else navigate("write");
+            } },
+            { label: "查看版本历史", icon: ClockCounterClockwise, run: () => openHistory(menuChapter) },
+            { label: "复制章节标题", icon: Copy, run: () => void copyChapterTitle(menuChapter) },
+            { label: "删除章节", icon: Trash, destructive: true, run: () => setChapterToDelete(menuChapter) },
+          ] : [
+            { label: "添加章节", icon: Plus, run: () => openCreation("chapter", workspaceMenu.trigger) },
+            { label: "创作宪章", icon: BookBookmark, run: () => setCharterOpen(true) },
+            { label: "导出作品 Markdown", icon: Export, run: exportProject },
+          ]}
+          onClose={closeWorkspaceMenu}
+        />}
+        {chapterToDelete && <DeleteChapterDialog chapter={chapterToDelete}
+          onConfirm={() => deleteChapter(chapterToDelete)} onClose={() => setChapterToDelete(undefined)} />}
         {notice && (
           <div className="toast">
             <CheckCircle size={18} weight="fill" />
@@ -1119,11 +1250,12 @@ function App() {
           evidence={evidencePreview} onClose={() => setEvidencePreview(null)} />}
         {settingsOpen && (
           <ModelSettings
-            config={modelConfig}
+            settings={modelSettings}
+            environment={modelEnvironment}
             onClose={() => setSettingsOpen(false)}
             onSaved={(nextConfig) => {
               saveModelConfig(nextConfig);
-              setModelConfig(nextConfig);
+              setModelSettings(nextConfig);
               setSettingsOpen(false);
               setNotice("模型配置已保存到本地。");
             }}
@@ -1143,26 +1275,26 @@ function App() {
             onSaved={persistCreativeCharter}
           />
         )}
-        {historyOpen && (
+        {historyChapter && (
           <div
             className="modal-backdrop"
             role="presentation"
-            onMouseDown={() => setHistoryOpen(false)}
+            onMouseDown={() => setHistoryChapter(undefined)}
           >
             <section
               className="history-modal"
               role="dialog"
               aria-modal="true"
               aria-labelledby="history-title"
-              onKeyDown={(event) => { if (event.key === "Escape") setHistoryOpen(false); }}
+              onKeyDown={(event) => { if (event.key === "Escape") setHistoryChapter(undefined); }}
               onMouseDown={(event) => event.stopPropagation()}
             >
               <header>
                 <div>
                   <span>章节版本</span>
-                  <h2 id="history-title">{currentChapter?.title}</h2>
+                  <h2 id="history-title">{historyChapter.title}</h2>
                 </div>
-                <button autoFocus onClick={() => setHistoryOpen(false)} aria-label={copy.close}>
+                <button autoFocus onClick={() => setHistoryChapter(undefined)} aria-label={copy.close}>
                   <X size={19} />
                 </button>
               </header>

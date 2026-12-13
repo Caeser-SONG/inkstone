@@ -22,7 +22,7 @@
 - 写作 Skills：作品级内置 Skill 可单独启停，也可以安装自定义 JSON Skill。
 - 创作宪章：作品级记录叙述视角、文风、目标读者、章节节奏、角色边界与禁区；作者可在顶栏随时修改，之后的续写、写作搭档、圆桌工作组和故事检查都会参考，但不会自动改写正文或把规则误认为剧情事实。
 - 公开网络搜索：资料库可直接检索公开网页的标题、链接与摘要并一键收藏；Pi Agent 也可按需调用相同的 `web_search` 工具补充书目、作者和评论参考。
-- 模型配置：支持 Moonshot、DeepSeek、本地 Ollama 与其他 OpenAI 兼容 API；可测试 `/models` 连接。
+- 模型配置：内置 DeepSeek、Kimi、小米 MiMo 和 MiniMax，可测试连接并选择模型，也支持自定义 OpenAI 兼容接口。
 
 ## 连载交接
 
@@ -59,14 +59,9 @@ git push origin v0.2.1
 
 ## 配置模型
 
-在右上角设置中填写：
+在右上角打开「模型设置」。选择 DeepSeek、Kimi、小米 MiMo 或 MiniMax，填入 API Key，点击「测试连接」获取模型列表，然后选择模型并保存。下拉框只显示 `/models` 返回的模型。选择「OpenAI 兼容接口」时可填写自己的接口根地址和模型 ID，例如本地 Ollama 的 `http://localhost:11434/v1`。
 
-1. 服务商和模型名称。
-2. OpenAI 兼容接口根地址，例如 `https://api.moonshot.cn/v1`。
-3. API Key。
-4. 故事 Agent 的自动整理频率。
-
-应用使用 Pi 的 OpenAI Completions 适配器请求续写、故事整理和写作搭档；连接测试使用 `GET /models`。请只使用你信任的模型服务商。
+桌面版会识别进程环境里的 `DEEPSEEK_API_KEY`、`MOONSHOT_API_KEY` 或 `KIMI_API_KEY`、`MIMO_API_KEY` 和 `MINIMAX_API_KEY`。macOS 也支持登录会话中的环境变量，以及 zsh 启动文件里这些变量的简单赋值。手填 Key 优先于环境变量，环境变量里的值只在当前运行中使用。
 
 ## Skills 与分层记忆
 

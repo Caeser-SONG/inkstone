@@ -1,7 +1,8 @@
+import { migrateModelSettings, type ModelSettingsData } from "./modelProviders";
 import type { SerialHandoffState, WritingPosition } from "../types/serialHandoff";
 import { chapters as demoChapters } from "../data/demo";
 import { initializeNativeStore, removeNativeEntry, writeNativeChapter, writeNativeEntry, type StorageLocation } from "./nativeStore";
-import type { ActiveWritingSession, ChapterGuide, ChapterVersion, CreativeCharter, EditorPreferences, LibraryItem, ModelConfig, NovelProject, SavedChapter, StoryAnalysis, WorkshopRound, WritingSession, WritingSkill } from "../types/story";
+import type { ActiveWritingSession, ChapterGuide, ChapterVersion, CreativeCharter, EditorPreferences, LibraryItem, NovelProject, SavedChapter, StoryAnalysis, WorkshopRound, WritingSession, WritingSkill } from "../types/story";
 
 const modelConfigKey = "inkstone.model-config";
 const projectsKey = "inkstone.projects";
@@ -11,12 +12,8 @@ const legacyStoryAnalysisKey = "inkstone.story-analysis";
 const demoProjectId = "demo-project";
 const cache = new Map<string, string>();
 let nativeStoreActive = false;
-const handoffWrites = new Map<string, { pending: Promise<void>; persisted: string | null }>();
+const queuedWrites = new Map<string, { pending: Promise<void>; persisted: string | null }>();
 const handoffListeners = new Map<string, Set<() => void>>();
-
-export const defaultModelConfig: ModelConfig = {
-  provider: "Moonshot AI", model: "moonshot-k2", baseUrl: "https://api.moonshot.cn/v1", apiKey: "", agentInterval: 15,
-};
 
 function readValue(key: string) {
   return cache.get(key) ?? localStorage.getItem(key);
@@ -57,13 +54,22 @@ export async function initializePersistentStorage(): Promise<StorageLocation> {
   return location;
 }
 
-export function readModelConfig(): ModelConfig { return { ...defaultModelConfig, ...readJson<Partial<ModelConfig>>(modelConfigKey, {}) }; }
-export function saveModelConfig(config: ModelConfig) { writeValue(modelConfigKey, JSON.stringify(config)); }
+export function readModelConfig(): ModelSettingsData {
+  return migrateModelSettings(readJson<Parameters<typeof migrateModelSettings>[0]>(modelConfigKey, {}));
+}
+export function saveModelConfig(config: ModelSettingsData) { writeValue(modelConfigKey, JSON.stringify(config)); }
 
 const defaultProject: NovelProject = { id: demoProjectId, title: "归舟书局", createdAt: "2026-08-08T00:00:00.000Z", chapters: demoChapters };
 
 export function readProjects(): NovelProject[] { return readJson<NovelProject[]>(projectsKey, [defaultProject]); }
-export function saveProjects(projects: NovelProject[]) { writeValue(projectsKey, JSON.stringify(projects)); }
+export function saveProjects(projects: NovelProject[]) {
+  const pending = saveQueuedEntry(projectsKey, projects);
+  void pending.catch((error) => console.error("无法写入作品目录", error));
+  return pending;
+}
+export function deletedChapterIds(projectId: string) {
+  return readProjects().find((project) => project.id === projectId)?.deletedChapterIds ?? [];
+}
 export function readActiveProjectId(projects: NovelProject[]) { return readValue(activeProjectKey) || projects[0]?.id || demoProjectId; }
 export function saveActiveProjectId(projectId: string) { writeValue(activeProjectKey, projectId); }
 
@@ -81,18 +87,38 @@ const creativeCharterKey = (projectId: string) => `inkstone.project.${projectId}
 const defaultEditorPreferences: EditorPreferences = { paragraphStyle: "body", fontFamily: "songti", fontSize: 17 };
 const defaultCreativeCharter: CreativeCharter = { perspective: "", tone: "", audience: "", pacing: "", boundaries: "", prohibitions: "", updatedAt: "" };
 
-export function readSavedChapters(projectId: string): SavedChapter[] {
+function readSavedChapterSnapshot(projectId: string) {
   const scoped = readJson<SavedChapter[] | null>(savedChaptersKey(projectId), null);
   return scoped || (projectId === demoProjectId ? readJson<SavedChapter[]>(legacySavedChaptersKey, []) : []);
 }
 
+export function readSavedChapters(projectId: string): SavedChapter[] {
+  const chapters = readSavedChapterSnapshot(projectId);
+  const deleted = new Set(deletedChapterIds(projectId));
+  return deleted.size ? chapters.filter((chapter) => !deleted.has(chapter.id)) : chapters;
+}
+
 /** Updates the in-memory chapter index. Native saves are intentionally per-chapter to scale to long works. */
-export function saveSavedChapters(projectId: string, chapters: SavedChapter[]) { writeValue(savedChaptersKey(projectId), JSON.stringify(chapters), false); }
+export function saveSavedChapters(projectId: string, chapters: SavedChapter[]) {
+  const deleted = new Set(deletedChapterIds(projectId));
+  const archived = deleted.size ? readSavedChapterSnapshot(projectId).filter((chapter) => deleted.has(chapter.id)) : [];
+  writeValue(savedChaptersKey(projectId), JSON.stringify([...chapters, ...archived]), false);
+}
 export async function saveSavedChapter(projectId: string, projectTitle: string, chapter: SavedChapter) { await writeNativeChapter(projectId, projectTitle, chapter); }
 
 export function readStoryAnalysis(projectId: string): StoryAnalysis | null {
   const scoped = readJson<StoryAnalysis | null>(storyAnalysisKey(projectId), null);
-  return scoped || (projectId === demoProjectId ? readJson<StoryAnalysis | null>(legacyStoryAnalysisKey, null) : null);
+  const analysis = scoped || (projectId === demoProjectId ? readJson<StoryAnalysis | null>(legacyStoryAnalysisKey, null) : null);
+  const deleted = new Set(deletedChapterIds(projectId));
+  if (!analysis || !deleted.size) return analysis;
+  const visible = (item: { evidence: { chapterId: number }[] }) =>
+    !item.evidence.length || item.evidence.some(({ chapterId }) => !deleted.has(chapterId));
+  return {
+    ...analysis,
+    memories: analysis.memories?.filter(visible),
+    checks: analysis.checks?.filter(visible),
+    changes: analysis.changes?.filter(visible),
+  };
 }
 export function saveStoryAnalysis(projectId: string, analysis: StoryAnalysis) { writeValue(storyAnalysisKey(projectId), JSON.stringify(analysis)); }
 
@@ -105,7 +131,9 @@ export function saveChapterGuide(projectId: string, guide: ChapterGuide) { write
 export function readCreativeCharter(projectId: string) { return { ...defaultCreativeCharter, ...readJson<Partial<CreativeCharter>>(creativeCharterKey(projectId), {}) }; }
 export function saveCreativeCharter(projectId: string, charter: CreativeCharter) { writeValue(creativeCharterKey(projectId), JSON.stringify(charter)); }
 
-export function readChapterHistory(projectId: string, chapterId: number) { return readJson<ChapterVersion[]>(chapterHistoryKey(projectId, chapterId), []); }
+export function readChapterHistory(projectId: string, chapterId: number) {
+  return deletedChapterIds(projectId).includes(chapterId) ? [] : readJson<ChapterVersion[]>(chapterHistoryKey(projectId, chapterId), []);
+}
 export function saveChapterVersion(projectId: string, version: ChapterVersion) {
   const next = [version, ...readChapterHistory(projectId, version.id)].slice(0, 30);
   writeValue(chapterHistoryKey(projectId, version.id), JSON.stringify(next));
@@ -137,7 +165,7 @@ export function readSerialHandoff(projectId: string) {
 
 export function saveSerialHandoff(projectId: string, state: SerialHandoffState) {
   const key = serialHandoffKey(projectId);
-  const pending = saveHandoffEntry(key, state);
+  const pending = saveQueuedEntry(key, state);
   const notify = () => handoffListeners.get(projectId)?.forEach((listener) => listener());
   notify();
   void pending.catch(notify);
@@ -161,10 +189,10 @@ export function readWritingPosition(projectId: string) {
 }
 
 export function saveWritingPosition(projectId: string, position: WritingPosition) {
-  return saveHandoffEntry(writingPositionKey(projectId), position);
+  return saveQueuedEntry(writingPositionKey(projectId), position);
 }
 
-function saveHandoffEntry(key: string, state: SerialHandoffState | WritingPosition) {
+async function saveQueuedEntry(key: string, state: SerialHandoffState | WritingPosition | NovelProject[]) {
   const value = JSON.stringify(state);
   if (!nativeStoreActive) {
     localStorage.setItem(key, value);
@@ -172,7 +200,7 @@ function saveHandoffEntry(key: string, state: SerialHandoffState | WritingPositi
     return Promise.resolve();
   }
   // SQLite calls may complete out of order. Queue full snapshots for this work.
-  const queue = handoffWrites.get(key) ?? { pending: Promise.resolve(), persisted: readValue(key) };
+  const queue = queuedWrites.get(key) ?? { pending: Promise.resolve(), persisted: readValue(key) };
   cache.set(key, value);
   const pending = queue.pending
     .catch(() => undefined)
@@ -181,12 +209,12 @@ function saveHandoffEntry(key: string, state: SerialHandoffState | WritingPositi
       queue.persisted = value;
     });
   queue.pending = pending;
-  handoffWrites.set(key, queue);
+  queuedWrites.set(key, queue);
   void pending.then(() => {
-    if (queue.pending === pending) handoffWrites.delete(key);
+    if (queue.pending === pending) queuedWrites.delete(key);
   }, () => {
     if (queue.pending !== pending) return;
-    handoffWrites.delete(key);
+    queuedWrites.delete(key);
     if (queue.persisted === null) cache.delete(key);
     else cache.set(key, queue.persisted);
   });

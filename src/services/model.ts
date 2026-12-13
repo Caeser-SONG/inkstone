@@ -1,4 +1,5 @@
 import { runPiAgent } from "./piAgent";
+import { desktopModelFetch, isDesktopRuntime, modelHeaders } from "./modelTransport";
 import type {
   CreativeCharter,
   LibraryItem,
@@ -44,13 +45,34 @@ export async function requestChatCompletion(
   });
 }
 
-export async function testModelConnection(
-  config: Pick<ModelConfig, "baseUrl" | "apiKey">,
-) {
-  const response = await fetch(`${config.baseUrl.replace(/\/$/, "")}/models`, {
-    headers: { Authorization: `Bearer ${config.apiKey}` },
+export async function testModelConnection(config: Pick<ModelConfig, "provider" | "baseUrl" | "apiKey">): Promise<string[]> {
+  const base = config.baseUrl.replace(/\/+$/, "");
+  const network = isDesktopRuntime() ? desktopModelFetch(config, 15) : fetch;
+  const response = await network(`${base}/models`, {
+    headers: modelHeaders(config),
+    signal: AbortSignal.timeout(16_000),
   });
-  if (!response.ok) throw new Error(`服务返回 ${response.status}`);
+  if (response.status === 401 || response.status === 403) throw new Error("服务拒绝访问，请检查 API Key 和账户权限。");
+  if ([404, 405, 501].includes(response.status)) {
+    throw new Error("此地址未提供 /models 模型列表接口。");
+  }
+  if (!response.ok) throw new Error(`模型列表接口返回 HTTP ${response.status}`);
+  const payload = await response.json().catch(() => null) as {
+    data?: { id?: string; output_modalities?: string[] }[];
+    error?: unknown;
+    base_resp?: { status_code?: number };
+  } | null;
+  if (payload?.error || payload?.base_resp?.status_code) throw new Error("服务拒绝返回模型列表，请检查 API Key 和账户权限。");
+  const models = new Set<string>();
+  if (Array.isArray(payload?.data)) {
+    for (const item of payload.data) {
+      if (!item || typeof item.id !== "string") continue;
+      if (Array.isArray(item.output_modalities) && !item.output_modalities.includes("text")) continue;
+      if (item.id.trim()) models.add(item.id.trim());
+    }
+  }
+  if (!models.size) throw new Error("服务未返回可用的文本模型。");
+  return [...models];
 }
 
 export type AgentContext = {

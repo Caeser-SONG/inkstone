@@ -1,6 +1,7 @@
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Model } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
+import { desktopModelFetch, isDesktopRuntime, modelHeaders } from "./modelTransport";
 import { buildLayeredMemory, enabledSkillInstructions } from "./memory";
 import { searchPublicWeb } from "./webSearch";
 import type { CreativeCharter, LibraryItem, ModelConfig, NovelProject, SavedChapter, StoryAnalysis, WritingSkill } from "../types/story";
@@ -69,7 +70,23 @@ export async function runPiAgent(config: ModelConfig, request: PiRequest) {
   ].join("\n");
   const agent = new Agent({
     initialState: { systemPrompt, model: createModel(config, request), tools: memoryTools(memory), thinkingLevel: "off" },
-    streamFn: (model, context, options) => streamSimple(model as Model<"openai-completions">, context, options),
+    streamFn: (model, context, options) => streamSimple(model as Model<"openai-completions">, context, {
+      ...options,
+      ...(isDesktopRuntime() ? { fetch: desktopModelFetch(config) } : {}),
+      ...(config.provider === "mimo" ? { headers: { ...options?.headers, ...modelHeaders(config) } } : {}),
+      onPayload: (payload) => {
+        if ((config.provider !== "kimi" && config.provider !== "minimax") || !payload || typeof payload !== "object") return;
+        const tuned = { ...payload } as Record<string, unknown>;
+        delete tuned.temperature;
+        if (config.provider === "minimax") delete tuned.response_format;
+        if (/^(?:kimi-k3\.1|MiniMax-M4|MiniMax-M3\.1)/i.test(config.model)) {
+          delete tuned.max_tokens;
+          tuned.max_completion_tokens = request.maxTokens + 2048;
+          tuned.reasoning_effort = "low";
+        }
+        return tuned;
+      },
+    }),
     getApiKey: () => config.apiKey,
     transformContext: async (messages) => messages.slice(-12),
     shouldStopAfterTurn: () => true,

@@ -1,3 +1,4 @@
+mod model_api;
 mod native_store;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -201,6 +202,8 @@ pub fn run() {
             greet,
             web_search,
             extract_word_text,
+            model_api::read_model_environment,
+            model_api::request_model_api,
             native_store::load_native_store,
             native_store::migrate_web_store,
             native_store::put_native_entry,

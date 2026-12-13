@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { WritingPosition } from "../types/serialHandoff";
 import type { EditorPreferences } from "../types/story";
+import { useWritingScroll } from "./useWritingScroll";
 
 const fontFamilies: Record<EditorPreferences["fontFamily"], string> = {
   songti: '"Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", serif',
@@ -130,11 +131,7 @@ export function ComfortableEditor({
   };
   const lastTypedDraftRef = useRef(draft);
 
-  const resizeEditor = () => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.style.minHeight = `${Math.max(300, editor.scrollHeight)}px`;
-  };
+  useWritingScroll(viewportRef, activeChapter);
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -155,7 +152,6 @@ export function ComfortableEditor({
       editor.innerHTML = toEditorHtml(draft);
     }
     displayedChapterRef.current = activeChapter;
-    resizeEditor();
     if ((changedChapter || restoring) && viewport) {
       const position = restoring ? restorePosition : positions.current.get(activeChapter);
       if (restoring) {
@@ -225,7 +221,7 @@ export function ComfortableEditor({
           </h1>
           <p>2026年8月8日 · 本章草稿</p>
         </header>
-        <div className="editor-shell">
+        <div className="editor-shell" style={editorStyle}>
           {!draft.trim() && (
             <span className="editor-placeholder" aria-hidden="true">
               开始写作…
@@ -240,12 +236,10 @@ export function ComfortableEditor({
             aria-multiline="true"
             aria-label="正文内容"
             spellCheck={false}
-            style={editorStyle}
             onInput={(event) => {
               const nextDraft = editorText(event.currentTarget);
               lastTypedDraftRef.current = nextDraft;
               setDraft(nextDraft);
-              resizeEditor();
             }}
           />
         </div>

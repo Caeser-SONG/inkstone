@@ -12,6 +12,7 @@ export type NovelProject = {
   title: string;
   createdAt: string;
   chapters: Chapter[];
+  deletedChapterIds?: number[];
 };
 
 export type ModelConfig = {

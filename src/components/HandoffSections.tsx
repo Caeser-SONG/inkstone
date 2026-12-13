@@ -1,3 +1,4 @@
+import { SelectField } from "./SelectField";
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { handoffCopy as copy } from "../copy/serialHandoff";
 import {
@@ -134,10 +135,10 @@ function SaveInbox({ projectId, chapterId, hasModel, onOpen, onImpact }: {
     <h3 className="section-title">{copy.inbox}</h3>
     {!report ? <p>{copy.noReports}</p> : <>
       <label>{copy.reportVersion}
-        <select value={selectedId && report.id === selectedId ? selectedId : ""} onChange={(event) => setSelectedId(event.target.value)}>
+        <SelectField value={selectedId && report.id === selectedId ? selectedId : ""} onChange={(event) => setSelectedId(event.target.value)}>
           <option value="">{copy.version(reports[0].savedAt)}</option>
           {reports.slice(1).map(({ id, savedAt }) => <option key={id} value={id}>{copy.version(savedAt)}</option>)}
-        </select>
+        </SelectField>
       </label>
       <p role="status">{!hasModel && report.analysis === "not-run" ? copy.inboxNoModel : copy.analysis[report.analysis]}</p>
       {report.textChanges.length > 0 ? <details open={report.analysis !== "complete"} key={report.id}>
@@ -168,12 +169,12 @@ function RangeFields({ project, start, end, setStart, setEnd }: {
     {copy.chapter(chapter.id, chapter.title)}
   </option>);
   return <div className="handoff-pair">
-    <label>{copy.rangeStart}<select value={start} onChange={(event) => setStart(event.target.value)}>
+    <label>{copy.rangeStart}<SelectField value={start} onChange={(event) => setStart(event.target.value)}>
       <option value="">{copy.allChapters}</option>{options}
-    </select></label>
-    <label>{copy.rangeEnd}<select value={end} onChange={(event) => setEnd(event.target.value)}>
+    </SelectField></label>
+    <label>{copy.rangeEnd}<SelectField value={end} onChange={(event) => setEnd(event.target.value)}>
       <option value="">{copy.allChapters}</option>{options}
-    </select></label>
+    </SelectField></label>
   </div>;
 }
 
@@ -224,9 +225,9 @@ function ThreadForm({ project, thread, saved, onClose }: {
 
   return <form className="handoff-form" onSubmit={onSubmit}>
     <label>{copy.threadTitle}<input autoFocus value={title} required onChange={(event) => setTitle(event.target.value)} /></label>
-    <label>{copy.status}<select value={status} onChange={(event) => setStatus(event.target.value as Foreshadowing["status"])}>
+    <label>{copy.status}<SelectField value={status} onChange={(event) => setStatus(event.target.value as Foreshadowing["status"])}>
       {Object.entries(copy.threadStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
+    </SelectField></label>
     <RangeFields {...{ project, start, end, setStart, setEnd }} />
     {(!thread || saved) && <label>{thread ? copy.mentionExcerpt : copy.plantedExcerpt}
       <textarea value={excerpt} required={!thread} onChange={(event) => setExcerpt(event.target.value)} />
@@ -254,10 +255,10 @@ export function ForeshadowingSection({ project, saved, onOpen }: { project: Nove
 
   return <details className="change-section handoff-section">
     <summary className="section-title">{copy.foreshadowing}</summary>
-    <label>{copy.status}<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+    <label>{copy.status}<SelectField value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
       <option value="">{copy.all}</option>
       {Object.entries(copy.threadStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
+    </SelectField></label>
     <RangeFields {...{ project, start, end, setStart, setEnd }} />
     {range === null ? <p role="status">{copy.invalidRange}</p> : threads.length === 0 && <p>{copy.noThreads}</p>}
     {editing === "new" ? <ThreadForm project={project} saved={saved} onClose={close} /> :
@@ -306,7 +307,7 @@ function ImpactFinder({ project, chapterId, config, triggers, onOpen, onResults,
     });
   }}>
     {triggers.length > 1 && <label>{copy.chooseChange}
-      <select value={index} disabled={action.busy} onChange={(event) => {
+      <SelectField value={index} disabled={action.busy} onChange={(event) => {
         const next = Number(event.target.value);
         setIndex(next);
         setSubject(triggers[next].subject);
@@ -315,7 +316,7 @@ function ImpactFinder({ project, chapterId, config, triggers, onOpen, onResults,
         onResults([]);
       }}>
         {triggers.map(({ before, after }, i) => <option key={i} value={i}>{(after ?? before)?.excerpt.slice(0, 60)}</option>)}
-      </select>
+      </SelectField>
     </label>}
     {trigger ? <>
       <EvidencePair {...trigger} onOpen={onOpen} />
