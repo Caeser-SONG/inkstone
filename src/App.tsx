@@ -1,1277 +1,2306 @@
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookBookmark,
-  BookOpen,
-  CaretDown,
-  Check,
-  CheckCircle,
-  ClockCounterClockwise,
-  Compass,
-  Export,
-  FileArrowUp,
-  FolderOpen,
-  GearSix,
-  NotePencil,
-  Plus,
-  Sparkle,
-  UsersThree,
-  UsersFour,
-  X,
-} from "@phosphor-icons/react";
-import { CreativeWorkshop } from "./components/CreativeWorkshop";
-import { CreativeCharterModal } from "./components/CreativeCharterModal";
-import { ModelSettings } from "./components/ModelSettings";
-import { SkillManager } from "./components/SkillManager";
-import { ToolButton } from "./components/ToolButton";
-import { WorkspaceView } from "./components/WorkspaceView";
-import { WritingSessionSummary } from "./components/WritingSessionSummary";
-import { WritingView } from "./components/WritingView";
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CompositionEvent as ReactCompositionEvent,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
 import { initialDraft } from "./data/demo";
+import { ChangePanel } from "./components/white/ChangePanel";
+import { HandoffPanel, type HandoffEntry } from "./components/white/HandoffPanel";
+import { WhiteIcon } from "./components/white/WhiteIcons";
 import { generateNovelContinuation } from "./services/model";
-import { importTextFile } from "./services/importText";
-import { analyzeSavedChapters, fallbackAnalysis } from "./services/storyAgent";
+import { availableSkills } from "./services/skills";
+import {
+  analyzeSaveReport,
+  confirmedStoryFacts,
+  listSaveReports,
+  readWritingHandoff,
+  recordChapterSave,
+  resolveInboxChange,
+  subscribeSerialHandoff,
+} from "./services/serialHandoff";
 import {
   initializePersistentStorage,
   readActiveProjectId,
-  readActiveWritingSession,
-  readChapterGuide,
   readChapterHistory,
   readCreativeCharter,
-  readEditorPreferences,
   readLibrary,
   readModelConfig,
   readProjects,
   readSavedChapters,
   readSkills,
   readStoryAnalysis,
-  readWritingSessions,
+  readWhiteDrafts,
+  readWhiteNotes,
+  readWritingPosition,
   saveActiveProjectId,
-  saveActiveWritingSession,
-  saveChapterGuide,
   saveChapterVersion,
-  saveCreativeCharter,
-  saveEditorPreferences,
-  saveModelConfig,
   saveProjects,
   saveSavedChapter,
   saveSavedChapters,
-  saveSkills,
-  saveStoryAnalysis,
-  saveWritingSessions,
+  saveWhiteDrafts,
+  saveWhiteNotes,
+  saveWritingPosition,
+  type WhiteNote,
 } from "./services/storage";
-import type { StorageLocation } from "./services/nativeStore";
-import { availableSkills } from "./services/skills";
-import type {
-  ActiveWritingSession,
-  Chapter,
-  ChapterGuide,
-  ChapterVersion,
-  CreativeCharter,
-  EditorPreferences,
-  ModelConfig,
-  NovelProject,
-  SavedChapter,
-  StoryAnalysis,
-  StoryDecision,
-  StoryEvidence,
-  StoryMemoryStatus,
-  View,
-  WorkshopRound,
-  WritingSession,
-  WritingSkill,
-} from "./types/story";
-import "./App.css";
+import { ensureWhiteWorkspace } from "./services/whiteWorkspace";
+import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
+import type { ChapterVersion, NovelProject, SavedChapter } from "./types/story";
+import "./white.css";
 
-type IconType = typeof BookOpen;
-type CreationMode = "project" | "chapter" | null;
+const LegacyApp = lazy(() => import("./LegacyApp"));
 
-const navItems: { label: string; icon: IconType; view: View }[] = [
-  { label: "写作", icon: NotePencil, view: "write" },
-  { label: "故事线", icon: Compass, view: "outline" },
-  { label: "人物", icon: UsersThree, view: "characters" },
-  { label: "工作组", icon: UsersFour, view: "workshop" },
-  { label: "资料库", icon: FolderOpen, view: "library" },
-];
+type DialogMode = "" | "search" | "notes" | "newnote" | "chapters" | "works" | "history";
 
-function getActiveWritingSeconds(
-  session: ActiveWritingSession,
-  now = Date.now(),
-) {
-  if (session.status !== "running" || !session.resumedAt)
-    return session.accruedSeconds;
-  return (
-    session.accruedSeconds +
-    Math.max(0, Math.floor((now - Date.parse(session.resumedAt)) / 1000))
-  );
+type SessionPosition = { start: number; end: number; scrollTop: number };
+
+type PendingRestore = SessionPosition & {
+  projectId: string;
+  chapterId: number;
+  focus?: boolean;
+  locate?: boolean;
+};
+
+type BackEntry = {
+  projectId: string;
+  chapterId: number;
+  start: number;
+  end: number;
+  scrollTop: number;
+};
+
+type PendingNote = {
+  chapterId: number;
+  start: number;
+  end: number;
+  quote: string;
+};
+
+type SearchMatch = {
+  chapterId: number;
+  chapterIndex: number;
+  title: string;
+  matchTitle: boolean;
+  start: number;
+  end: number;
+  before: string;
+  match: string;
+  after: string;
+};
+
+type PanelStyle = { left: number; top: number; maxHeight: number };
+
+type PeekState = {
+  index: number;
+  pct: number;
+  keyboard: boolean;
+  mode: "hold" | "hover" | "keyboard";
+};
+
+type Gesture = {
+  id: number;
+  x: number;
+  drag: boolean;
+  timer: number;
+};
+
+const pad = (index: number) => String(index + 1).padStart(2, "0");
+const count = (value: string) => Array.from(value.replace(/\s/gu, "")).length;
+const fmt = (value: number) => new Intl.NumberFormat("zh-CN").format(value);
+
+function testLocalStorage() {
+  try {
+    const key = "__inkstone_white_probe__";
+    localStorage.setItem(key, "1");
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function emptyChapterGuide(chapterId: number): ChapterGuide {
-  return {
-    chapterId,
-    goal: "",
-    conflict: "",
-    hook: "",
-    updatedAt: new Date().toISOString(),
-  };
+function buildSearchMatches(
+  project: NovelProject | undefined,
+  drafts: Record<number, string>,
+  saved: SavedChapter[],
+  query: string,
+): SearchMatch[] {
+  if (!project || !query) return [];
+  const matches: SearchMatch[] = [];
+  for (let chapterIndex = 0; chapterIndex < project.chapters.length; chapterIndex++) {
+    const chapter = project.chapters[chapterIndex];
+    const draft =
+      drafts[chapter.id] ??
+      saved.find((item) => item.id === chapter.id)?.content ??
+      "";
+    if (chapter.title.includes(query)) {
+      matches.push({
+        chapterId: chapter.id,
+        chapterIndex,
+        title: chapter.title,
+        matchTitle: true,
+        start: 0,
+        end: 0,
+        before: "",
+        match: "",
+        after: "",
+      });
+      if (matches.length >= 35) break;
+    }
+    let offset = draft.indexOf(query);
+    while (offset !== -1 && matches.length < 35) {
+      matches.push({
+        chapterId: chapter.id,
+        chapterIndex,
+        title: chapter.title,
+        matchTitle: false,
+        start: offset,
+        end: offset + query.length,
+        before: draft.slice(Math.max(0, offset - 16), offset).trimStart(),
+        match: query,
+        after: draft.slice(offset + query.length, offset + query.length + 18).trimEnd(),
+      });
+      offset = draft.indexOf(query, offset + query.length);
+    }
+    if (matches.length >= 35) break;
+  }
+  return matches;
 }
 
 function App() {
-  const initialProjects = readProjects();
-  const initialProjectId = readActiveProjectId(initialProjects);
-  const [projects, setProjects] = useState<NovelProject[]>(initialProjects);
-  const [activeProjectId, setActiveProjectId] = useState(initialProjectId);
-  const activeProject =
-    projects.find((project) => project.id === activeProjectId) || projects[0];
-  const [view, setView] = useState<View>("write");
-  const [activeChapter, setActiveChapter] = useState(
-    activeProject?.chapters[0]?.id || 0,
-  );
-  const [draft, setDraft] = useState(initialDraft);
-  const [chatOpen, setChatOpen] = useState(true);
-  const [rightPanel, setRightPanel] = useState<"insight" | "graph">("insight");
+  const [ready, setReady] = useState(false);
+  const [projects, setProjects] = useState<NovelProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState("");
+  const [savedChapters, setSavedChapters] = useState<SavedChapter[]>([]);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [notes, setNotes] = useState<WhiteNote[]>([]);
+  const [activeChapterId, setActiveChapterId] = useState(0);
+  const [backStack, setBackStack] = useState<BackEntry[]>([]);
+  const [focusMode, setFocusMode] = useState(false);
+  const [dialogMode, setDialogMode] = useState<DialogMode>("");
+  const [pendingNote, setPendingNote] = useState<PendingNote | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [panelStyle, setPanelStyle] = useState<PanelStyle>({ left: 14, top: 120, maxHeight: 400 });
+  const [searchInput, setSearchInput] = useState("");
+  const [committedQuery, setCommittedQuery] = useState("");
+  const [selectionPos, setSelectionPos] = useState<{ left: number; top: number } | null>(null);
+  const [progress, setProgress] = useState({ percent: 0, offset: 0, total: 0, start: 0, end: 0 });
+  const [peek, setPeek] = useState<PeekState | null>(null);
+  const [titleCompact, setTitleCompact] = useState(false);
+  const [deckAutoHidden, setDeckAutoHidden] = useState(false);
+  const [deckHovered, setDeckHovered] = useState(false);
+  const [deckFocused, setDeckFocused] = useState(false);
+  const [handoffDismissed, setHandoffDismissed] = useState(false);
+  const [changePanelOpen, setChangePanelOpen] = useState(false);
+  const [reports, setReports] = useState<ReturnType<typeof listSaveReports>>([]);
+  const [activeReportId, setActiveReportId] = useState<string | null>(null);
+  const [handoffTick, setHandoffTick] = useState(0);
   const [aiBusy, setAiBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [skillsOpen, setSkillsOpen] = useState(false);
-  const [charterOpen, setCharterOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [writingHistoryOpen, setWritingHistoryOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importText, setImportText] = useState("");
-  const [importFileName, setImportFileName] = useState("");
-  const [importError, setImportError] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [history, setHistory] = useState<ChapterVersion[]>([]);
-  const [creationMode, setCreationMode] = useState<CreationMode>(null);
-  const [creationTitle, setCreationTitle] = useState("");
-  const [modelConfig, setModelConfig] = useState<ModelConfig>(readModelConfig);
-  const [savedChapters, setSavedChapters] = useState<SavedChapter[]>(() =>
-    readSavedChapters(initialProjectId),
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [storageFallback, setStorageFallback] = useState(!testLocalStorage());
+  const [restoreTick, setRestoreTick] = useState(0);
+  const [sessionReloadTick, setSessionReloadTick] = useState(0);
+
+  const viewportRef = useRef<HTMLElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const deckRef = useRef<HTMLElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionBarRef = useRef<HTMLButtonElement | null>(null);
+  const searchButtonRef = useRef<HTMLButtonElement | null>(null);
+  const notesButtonRef = useRef<HTMLButtonElement | null>(null);
+  const focusButtonRef = useRef<HTMLButtonElement | null>(null);
+  const workButtonRef = useRef<HTMLButtonElement | null>(null);
+  const chaptersButtonRef = useRef<HTMLButtonElement | null>(null);
+  const historyButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const dialogModeRef = useRef<DialogMode>("");
+  dialogModeRef.current = dialogMode;
+  const focusModeRef = useRef(false);
+  focusModeRef.current = focusMode;
+  const activeProjectRef = useRef<NovelProject | undefined>(undefined);
+  const projectsRef = useRef<NovelProject[]>([]);
+  projectsRef.current = projects;
+  const activeProject = projects.find((project) => project.id === activeProjectId);
+  activeProjectRef.current = activeProject;
+  const activeProjectIdRef = useRef("");
+  activeProjectIdRef.current = activeProjectId;
+  const activeChapterRef = useRef(0);
+  activeChapterRef.current = activeChapterId;
+  const draftsRef = useRef<Record<number, string>>({});
+  draftsRef.current = drafts;
+  const notesRef = useRef<WhiteNote[]>([]);
+  notesRef.current = notes;
+  const savedChaptersRef = useRef<SavedChapter[]>([]);
+  savedChaptersRef.current = savedChapters;
+  const sessionPositionsRef = useRef(new Map<number, SessionPosition>());
+  const pendingRestoreRef = useRef<PendingRestore | null>(null);
+  const suppressRef = useRef(false);
+  const composingRef = useRef(false);
+  const gestureRef = useRef<Gesture | null>(null);
+  const spacePreviewRef = useRef(false);
+  const ignoreHoverRef = useRef(false);
+  const focusSnapshotRef = useRef<BackEntry | null>(null);
+  const panelOwnerRef = useRef<HTMLElement | null>(null);
+  const pendingNoteRef = useRef<PendingNote | null>(null);
+  pendingNoteRef.current = pendingNote;
+  const backStackRef = useRef<BackEntry[]>([]);
+  backStackRef.current = backStack;
+  const savingRef = useRef(false);
+  const positionTimerRef = useRef(0);
+  const draftTimerRef = useRef(0);
+  const scrollTimerRef = useRef(0);
+  const compactRef = useRef(false);
+  compactRef.current = titleCompact;
+  const readyRef = useRef(false);
+  readyRef.current = ready;
+  const deckHoveredRef = useRef(false);
+  deckHoveredRef.current = deckHovered;
+  const noteTextRef = useRef("");
+  noteTextRef.current = noteText;
+
+  const activeIndex = activeProject
+    ? activeProject.chapters.findIndex((chapter) => chapter.id === activeChapterId)
+    : -1;
+  const currentChapter = activeIndex >= 0 ? activeProject?.chapters[activeIndex] : undefined;
+  const draft = drafts[activeChapterId] ?? "";
+  const wordCount = useMemo(() => count(draft), [draft]);
+  const currentChapterNotes = useMemo(
+    () => notes.filter((note) => note.chapterId === activeChapterId),
+    [notes, activeChapterId],
   );
-  const [storyAnalysis, setStoryAnalysis] = useState<StoryAnalysis | null>(() =>
-    readStoryAnalysis(initialProjectId),
+  const searchMatches = useMemo(
+    () => buildSearchMatches(activeProject, drafts, savedChapters, committedQuery.trim()),
+    [activeProject, drafts, savedChapters, committedQuery],
   );
-  const [chapterGuide, setChapterGuide] = useState<ChapterGuide>(
-    () =>
-      readChapterGuide(initialProjectId, activeProject?.chapters[0]?.id || 0) ||
-      emptyChapterGuide(activeProject?.chapters[0]?.id || 0),
-  );
-  const [creativeCharter, setCreativeCharter] = useState<CreativeCharter>(() =>
-    readCreativeCharter(initialProjectId),
-  );
-  const [skills, setSkills] = useState<WritingSkill[]>(() =>
-    readSkills(initialProjectId),
-  );
-  const [editorPreferences, setEditorPreferences] = useState<EditorPreferences>(
-    () => readEditorPreferences(initialProjectId),
-  );
-  const [activeWritingSession, setActiveWritingSession] =
-    useState<ActiveWritingSession | null>(() =>
-      readActiveWritingSession(initialProjectId),
+  const saveStatusText = storageFallback ? "已保留于当前页面" : "已保存到本机";
+
+  const editorValue = () => editorRef.current?.value ?? draftsRef.current[activeChapterRef.current] ?? "";
+
+  const resizeEditor = () => {
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    if (!editor || !viewport) return;
+    const y = viewport.scrollTop;
+    editor.style.height = "1px";
+    editor.style.height = `${editor.scrollHeight}px`;
+    viewport.scrollTop = y;
+  };
+
+  const markerPoint = (offset: number): [number, number] => {
+    const editor = editorRef.current;
+    if (!editor) return [0, 0];
+    const style = getComputedStyle(editor);
+    const mirror = document.createElement("div");
+    const marker = document.createElement("span");
+    Object.assign(mirror.style, {
+      position: "fixed",
+      left: "0",
+      top: "0",
+      visibility: "hidden",
+      width: `${editor.clientWidth}px`,
+      whiteSpace: "pre-wrap",
+      overflowWrap: "break-word",
+      font: style.font,
+      letterSpacing: style.letterSpacing,
+      lineHeight: style.lineHeight,
+      tabSize: style.tabSize,
+    });
+    marker.textContent = "\u200b";
+    mirror.append(
+      document.createTextNode(editor.value.slice(0, offset)),
+      marker,
+      document.createTextNode(editor.value.slice(offset)),
     );
-  const [writingSessions, setWritingSessions] = useState<WritingSession[]>(() =>
-    readWritingSessions(initialProjectId),
-  );
-  const [sessionClock, setSessionClock] = useState(() => Date.now());
-  const [repositoryLocation, setRepositoryLocation] =
-    useState<StorageLocation | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [agentBusy, setAgentBusy] = useState(false);
-  const agentBusyRef = useRef(false);
-  const wordCount = useMemo(() => draft.replace(/\s/g, "").length, [draft]);
-  const currentChapter = activeProject?.chapters.find(
-    (chapter) => chapter.id === activeChapter,
-  );
+    document.body.append(mirror);
+    const a = marker.getBoundingClientRect();
+    const b = editor.getBoundingClientRect();
+    const xy: [number, number] = [a.left + b.left, a.top + b.top];
+    mirror.remove();
+    return xy;
+  };
 
-  useEffect(() => {
-    let cancelled = false;
-    void initializePersistentStorage()
-      .then((location) => {
-        if (cancelled) return;
-        const nextProjects = readProjects();
-        const nextProjectId = readActiveProjectId(nextProjects);
-        const nextProject =
-          nextProjects.find((project) => project.id === nextProjectId) ||
-          nextProjects[0];
-        saveProjects(nextProjects);
-        setProjects(nextProjects);
-        setActiveProjectId(nextProjectId);
-        setActiveChapter(nextProject?.chapters[0]?.id || 0);
-        setDraft(
-          nextProject?.chapters[0]
-            ? readSavedChapters(nextProject.id).find(
-                (chapter) => chapter.id === nextProject.chapters[0].id,
-              )?.content ||
-                (nextProject.id === "demo-project" ? initialDraft : "")
-            : "",
-        );
-        setSavedChapters(readSavedChapters(nextProjectId));
-        setStoryAnalysis(readStoryAnalysis(nextProjectId));
-        setChapterGuide(
-          readChapterGuide(nextProjectId, nextProject?.chapters[0]?.id || 0) ||
-            emptyChapterGuide(nextProject?.chapters[0]?.id || 0),
-        );
-        setCreativeCharter(readCreativeCharter(nextProjectId));
-        setSkills(readSkills(nextProjectId));
-        setEditorPreferences(readEditorPreferences(nextProjectId));
-        setActiveWritingSession(readActiveWritingSession(nextProjectId));
-        setWritingSessions(readWritingSessions(nextProjectId));
-        setSessionClock(Date.now());
-        setRepositoryLocation(location);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setNotice(
-          `本地作品库未启动，将使用兼容模式：${error instanceof Error ? error.message : "未知错误"}`,
-        );
-        setRepositoryLocation({ mode: "browser" });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const runStoryAgent = async (
-    chapterList: SavedChapter[],
-    trigger: "save" | "timer" | "manual",
-  ) => {
-    if (!chapterList.length) {
-      if (trigger === "manual")
-        setNotice("请先保存至少一章正文，再整理故事线。");
-      return;
-    }
-    if (agentBusyRef.current || !activeProject) return;
-    agentBusyRef.current = true;
-    setAgentBusy(true);
+  const safeWritePosition = (projectId: string, position: WritingPosition) => {
     try {
-      const analysis = await analyzeSavedChapters(
-        modelConfig,
-        chapterList,
-        storyAnalysis || undefined,
-        creativeCharter,
-      );
-      saveStoryAnalysis(activeProject.id, analysis);
-      setStoryAnalysis(analysis);
-      if (trigger === "save" && !modelConfig.apiKey)
-        setNotice("已保存。未配置模型，已更新本地文本索引。");
-      if (trigger === "manual" && !modelConfig.apiKey)
-        setNotice("尚未配置模型，已更新本地文本索引。");
-      if (trigger !== "timer" && modelConfig.apiKey)
-        setNotice("故事 Agent 已根据已保存内容更新摘要、人物和故事线。");
-    } catch (error) {
-      if (trigger !== "timer")
-        setNotice(
-          `故事 Agent 更新失败：${error instanceof Error ? error.message : "未知错误"}`,
-        );
-    } finally {
-      agentBusyRef.current = false;
-      setAgentBusy(false);
+      void saveWritingPosition(projectId, position).catch(() => undefined);
+    } catch {
+      /* preview environments without localStorage keep state in memory */
     }
   };
 
-  useEffect(() => {
-    if (!savedChapters.length || modelConfig.agentInterval <= 0) return;
-    const timer = window.setInterval(() => {
-      void runStoryAgent(savedChapters, "timer");
-    }, modelConfig.agentInterval * 60_000);
-    return () => window.clearInterval(timer);
-  }, [savedChapters, modelConfig, creativeCharter]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 3200);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
-  useEffect(() => {
-    if (activeWritingSession?.status !== "running") return;
-    const timer = window.setInterval(() => setSessionClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [activeWritingSession?.status]);
-
-  useEffect(() => {
-    const pauseWritingSession = () => {
-      if (activeWritingSession?.status !== "running" || !activeProject) return;
-      const paused = {
-        ...activeWritingSession,
-        accruedSeconds: getActiveWritingSeconds(activeWritingSession),
-        resumedAt: undefined,
-        status: "paused" as const,
-      };
-      saveActiveWritingSession(activeProject.id, paused);
-      setActiveWritingSession(paused);
-    };
-    const pauseWhenHidden = () => {
-      if (document.visibilityState === "hidden") pauseWritingSession();
-    };
-    document.addEventListener("visibilitychange", pauseWhenHidden);
-    window.addEventListener("pagehide", pauseWritingSession);
-    return () => {
-      document.removeEventListener("visibilitychange", pauseWhenHidden);
-      window.removeEventListener("pagehide", pauseWritingSession);
-    };
-  }, [activeProject, activeWritingSession]);
-
-  const selectProject = (projectId: string) => {
-    const project = projects.find((item) => item.id === projectId);
+  const persistPositionNow = () => {
+    const project = activeProjectRef.current;
+    const chapterId = activeChapterRef.current;
     if (!project) return;
-    if (activeWritingSession?.status === "running" && activeProject) {
-      const paused = {
-        ...activeWritingSession,
-        accruedSeconds: getActiveWritingSeconds(activeWritingSession),
-        resumedAt: undefined,
-        status: "paused" as const,
-      };
-      saveActiveWritingSession(activeProject.id, paused);
+    const pos = sessionPositionsRef.current.get(chapterId);
+    if (!pos) return;
+    const payload: WritingPosition = {
+      chapterId,
+      cursorOffset: pos.start,
+      scrollTop: pos.scrollTop,
+      ...(pos.end !== pos.start ? { selectionEnd: pos.end } : {}),
+    };
+    safeWritePosition(project.id, payload);
+  };
+
+  const schedulePositionPersist = () => {
+    window.clearTimeout(positionTimerRef.current);
+    positionTimerRef.current = window.setTimeout(persistPositionNow, 120);
+  };
+
+  const persistDraftNow = () => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    try {
+      saveWhiteDrafts(project.id, draftsRef.current);
+    } catch {
+      /* ignore unavailable localStorage */
     }
+  };
+
+  const scheduleDraftPersist = () => {
+    window.clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = window.setTimeout(persistDraftNow, 180);
+  };
+
+  const capture = () => {
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    const project = activeProjectRef.current;
+    if (!editor || !viewport || !project || suppressRef.current) return undefined;
+    const pos: SessionPosition = {
+      start: editor.selectionStart,
+      end: editor.selectionEnd,
+      scrollTop: viewport.scrollTop,
+    };
+    sessionPositionsRef.current.set(activeChapterRef.current, pos);
+    schedulePositionPersist();
+    return pos;
+  };
+
+  const updateProgress = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const total = count(editor.value);
+    const offset = count(editor.value.slice(0, editor.selectionEnd));
+    setProgress({
+      percent: total ? Math.round((offset * 100) / total) : 0,
+      offset,
+      total,
+      start: editor.selectionStart,
+      end: editor.selectionEnd,
+    });
+  };
+
+  const updateSelection = () => {
+    const editor = editorRef.current;
+    if (
+      composingRef.current ||
+      !editor ||
+      document.activeElement !== editor ||
+      editor.selectionEnd === editor.selectionStart ||
+      dialogModeRef.current ||
+      gestureRef.current ||
+      focusModeRef.current
+    ) {
+      setSelectionPos(null);
+      return;
+    }
+    const [x, y] = markerPoint(editor.selectionStart);
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const v = viewport.getBoundingClientRect();
+    if (y < v.top + 7 || y > v.bottom - 20) {
+      setSelectionPos(null);
+      return;
+    }
+    const width = selectionBarRef.current?.offsetWidth ?? 128;
+    setSelectionPos({
+      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      top: Math.max(79, y - 43),
+    });
+  };
+
+  const updateDeckAutoHide = () => {
+    if (focusModeRef.current) {
+      setDeckAutoHidden(false);
+      return false;
+    }
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    if (!editor || !viewport || document.activeElement !== editor) {
+      setDeckAutoHidden(false);
+      return false;
+    }
+    const [, y] = markerPoint(editor.selectionEnd);
+    const v = viewport.getBoundingClientRect();
+    const hidden = y > v.bottom - 210;
+    setDeckAutoHidden(hidden);
+    return hidden;
+  };
+
+  const adjustNotes = (before: string, after: string) => {
+    const chapterId = activeChapterRef.current;
+    let prefix = 0;
+    let suffix = 0;
+    while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+    while (
+      suffix < before.length - prefix &&
+      suffix < after.length - prefix &&
+      before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+    ) {
+      suffix++;
+    }
+    const oldEnd = before.length - suffix;
+    const delta = after.length - before.length;
+    let changed = false;
+    const next = notesRef.current.map((note) => {
+      if (note.chapterId !== chapterId || note.orphan || note.end <= prefix) return note;
+      if (note.start >= oldEnd) {
+        changed = true;
+        return { ...note, start: note.start + delta, end: note.end + delta };
+      }
+      if (after.slice(note.start, note.end) !== note.quote) {
+        changed = true;
+        return { ...note, orphan: true };
+      }
+      return note;
+    });
+    if (changed) {
+      notesRef.current = next;
+      setNotes(next);
+      try {
+        if (activeProjectRef.current) saveWhiteNotes(activeProjectRef.current.id, next);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const commitInput = (value: string) => {
+    const chapterId = activeChapterRef.current;
+    const previous = draftsRef.current[chapterId] ?? "";
+    if (previous !== value) {
+      adjustNotes(previous, value);
+      const next = { ...draftsRef.current, [chapterId]: value };
+      draftsRef.current = next;
+      setDrafts(next);
+      scheduleDraftPersist();
+    }
+    capture();
+    resizeEditor();
+    updateProgress();
+    updateSelection();
+    updateDeckAutoHide();
+  };
+
+  const closePanel = (restore = true) => {
+    if (!dialogModeRef.current) return;
+    const target = panelOwnerRef.current;
+    const wasSearch = dialogModeRef.current === "search";
+    dialogModeRef.current = "";
+    setDialogMode("");
+    pendingNoteRef.current = null;
+    setPendingNote(null);
+    setNoteText("");
+    document.querySelectorAll("[data-panel-trigger]").forEach((element) => element.setAttribute("aria-expanded", "false"));
+    if (restore) {
+      const editor = editorRef.current;
+      if (
+        target &&
+        target.isConnected &&
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        target.focus({ preventScroll: true });
+      } else editor?.focus({ preventScroll: true });
+    }
+    if (wasSearch) updateSelection();
+  };
+
+  const positionPanel = () => {
+    const mode = dialogModeRef.current;
+    if (!mode || mode === "search") return;
+    const el = panelRef.current;
+    const owner = panelOwnerRef.current;
+    if (!el) return;
+    const margin = 14;
+    const above = mode === "chapters";
+    const width = Math.min(mode === "chapters" || mode === "works" ? 340 : 358, window.innerWidth - 30);
+    let x = 15;
+    let y = 120;
+    if (mode === "newnote" && pendingNoteRef.current) {
+      const [left, top] = markerPoint(pendingNoteRef.current.start);
+      x = left + 4;
+      y = Math.max(82, top + 25);
+    } else if (owner) {
+      const r = owner.getBoundingClientRect();
+      x = mode === "notes" ? r.right - width : r.left;
+      y = above ? r.top - 11 : r.bottom + 10;
+    }
+    const available = above ? y - margin : window.innerHeight - y - margin;
+    const height = el.offsetHeight || 220;
+    const top = above ? y - height : Math.min(y, window.innerHeight - height - margin);
+    setPanelStyle({
+      left: Math.max(margin, Math.min(window.innerWidth - width - margin, x)),
+      top: Math.max(margin, Math.min(window.innerHeight - 60, top)),
+      maxHeight: Math.max(150, Math.min(430, available)),
+    });
+  };
+
+  const openPanel = (mode: Exclude<DialogMode, "newnote">, owner: HTMLElement | null) => {
+    if (dialogModeRef.current === mode) {
+      closePanel(true);
+      return;
+    }
+    if (mode === "search") {
+      capture();
+      setSearchInput("");
+      setCommittedQuery("");
+    } else {
+      capture();
+    }
+    panelOwnerRef.current = owner;
+    pendingNoteRef.current = null;
+    setPendingNote(null);
+    setSelectionPos(null);
+    setPeek(null);
+    dialogModeRef.current = mode;
+    setDialogMode(mode);
+  };
+
+  const refreshReports = (projectId: string, chapterId: number) => {
+    const next = listSaveReports(projectId, chapterId);
+    setReports(next);
+    setActiveReportId((current) => (current && next.some((report) => report.id === current) ? current : next[0]?.id ?? null));
+    setHandoffTick((tick) => tick + 1);
+  };
+
+  const navigate = (chapterId: number, target?: { start: number; end: number }) => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    if (!project.chapters.some((chapter) => chapter.id === chapterId)) return;
+    const currentId = activeChapterRef.current;
+    if (chapterId === currentId && !target) {
+      editorRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const pos = capture() ?? {
+      start: editorRef.current?.selectionStart ?? 0,
+      end: editorRef.current?.selectionEnd ?? 0,
+      scrollTop: viewportRef.current?.scrollTop ?? 0,
+    };
+    const nextStack = [
+      ...backStackRef.current,
+      { projectId: project.id, chapterId: currentId, start: pos.start, end: pos.end, scrollTop: pos.scrollTop },
+    ];
+    backStackRef.current = nextStack;
+    setBackStack(nextStack);
+    closePanel(false);
+    setHandoffDismissed(false);
+    if (target) {
+      const content = draftsRef.current[chapterId] ?? "";
+      const start = Math.max(0, Math.min(content.length, target.start));
+      const end = Math.max(start, Math.min(content.length, target.end));
+      sessionPositionsRef.current.set(chapterId, { start, end, scrollTop: 0 });
+      pendingRestoreRef.current = { projectId: project.id, chapterId, start, end, scrollTop: 0, focus: true, locate: true };
+    } else {
+      if (!sessionPositionsRef.current.has(chapterId)) {
+        sessionPositionsRef.current.set(chapterId, { start: 0, end: 0, scrollTop: 0 });
+      }
+      const savedPos = sessionPositionsRef.current.get(chapterId) as SessionPosition;
+      pendingRestoreRef.current = {
+        projectId: project.id,
+        chapterId,
+        start: savedPos.start,
+        end: savedPos.end,
+        scrollTop: savedPos.scrollTop,
+        focus: true,
+      };
+    }
+    activeChapterRef.current = chapterId;
+    setActiveChapterId(chapterId);
+  };
+
+  const locate = (start: number, end = start) => {
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    if (!editor || !viewport) return;
+    editor.focus({ preventScroll: true });
+    const max = editor.value.length;
+    const safeStart = Math.max(0, Math.min(max, start));
+    const safeEnd = Math.max(safeStart, Math.min(max, end));
+    editor.setSelectionRange(safeStart, safeEnd);
+    resizeEditor();
+    const [, y] = markerPoint(safeStart);
+    const v = viewport.getBoundingClientRect();
+    if (y < v.top + 82 || y > v.bottom - (focusModeRef.current ? 40 : 106)) {
+      viewport.scrollBy(0, y - v.top - v.height * 0.45);
+    }
+    capture();
+    updateProgress();
+    updateSelection();
+    updateDeckAutoHide();
+    persistPositionNow();
+  };
+
+  const jumpToEvidence = (evidence: VersionEvidence, options: { pushStack?: boolean } = {}) => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    if (!project.chapters.some((chapter) => chapter.id === evidence.chapterId)) {
+      setNotice("来源章节当前不可用。");
+      return;
+    }
+    const content = draftsRef.current[evidence.chapterId] ?? "";
+    let offset = evidence.offset;
+    if (content.slice(offset, offset + evidence.excerpt.length) !== evidence.excerpt) {
+      offset = evidence.excerpt ? content.indexOf(evidence.excerpt) : -1;
+    }
+    if (offset < 0) {
+      navigate(evidence.chapterId);
+      setNotice("原文位置已变化，已跳转到对应章节。");
+      return;
+    }
+    const target = { start: offset, end: offset + evidence.excerpt.length };
+    if (evidence.chapterId === activeChapterRef.current && !options.pushStack) {
+      locate(target.start, target.end);
+    } else {
+      navigate(evidence.chapterId, target);
+    }
+  };
+
+  const goBack = () => {
+    const stack = [...backStackRef.current];
+    const target = stack.pop();
+    if (!target) return;
+    backStackRef.current = stack;
+    setBackStack(stack);
+    capture();
+    const project = projectsRef.current.find((item) => item.id === target.projectId);
+    if (!project) return;
+    sessionPositionsRef.current.set(target.chapterId, {
+      start: target.start,
+      end: target.end,
+      scrollTop: target.scrollTop,
+    });
+    pendingRestoreRef.current = { ...target, focus: true };
+    closePanel(false);
+    if (target.projectId !== activeProjectIdRef.current) {
+      saveActiveProjectId(target.projectId);
+      setActiveProjectId(target.projectId);
+    } else if (target.chapterId !== activeChapterRef.current) {
+      setActiveChapterId(target.chapterId);
+    } else {
+      // Same chapter: apply the restored position immediately.
+      sessionPositionsRef.current.set(target.chapterId, {
+        start: target.start,
+        end: target.end,
+        scrollTop: target.scrollTop,
+      });
+      locate(target.start, target.end);
+      viewportRef.current!.scrollTop = target.scrollTop;
+      capture();
+    }
+  };
+
+  const switchProject = (projectId: string) => {
+    const project = projectsRef.current.find((item) => item.id === projectId);
+    if (!project) return;
+    closePanel(false);
+    if (projectId === activeProjectIdRef.current) {
+      editorRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    capture();
+    persistPositionNow();
+    persistDraftNow();
+    backStackRef.current = [];
+    setBackStack([]);
+    pendingRestoreRef.current = null;
+    setHandoffDismissed(false);
+    setChangePanelOpen(false);
+    setPeek(null);
     saveActiveProjectId(projectId);
     setActiveProjectId(projectId);
-    setActiveChapter(project.chapters[0]?.id || 0);
-    setDraft(
-      project.chapters[0]
-        ? readSavedChapters(projectId).find(
-            (chapter) => chapter.id === project.chapters[0].id,
-          )?.content || (projectId === "demo-project" ? initialDraft : "")
-        : "",
-    );
-    setSavedChapters(readSavedChapters(projectId));
-    setStoryAnalysis(readStoryAnalysis(projectId));
-    setChapterGuide(
-      readChapterGuide(projectId, project.chapters[0]?.id || 0) ||
-        emptyChapterGuide(project.chapters[0]?.id || 0),
-    );
-    setCreativeCharter(readCreativeCharter(projectId));
-    setSkills(readSkills(projectId));
-    setEditorPreferences(readEditorPreferences(projectId));
-    setActiveWritingSession(readActiveWritingSession(projectId));
-    setWritingSessions(readWritingSessions(projectId));
-    setSessionClock(Date.now());
-    setView("write");
   };
 
-  const updateChapters = (nextChapters: Chapter[]) => {
-    if (!activeProject) return;
-    const nextProjects = projects.map((project) =>
-      project.id === activeProject.id
-        ? { ...project, chapters: nextChapters }
-        : project,
-    );
-    setProjects(nextProjects);
-    saveProjects(nextProjects);
+  const openSearchFromKeyboard = () => {
+    if (focusModeRef.current) return;
+    const origin = document.activeElement;
+    openPanel("search", origin instanceof HTMLElement ? origin : editorRef.current);
   };
 
-  const selectChapter = (chapter: Chapter) => {
-    if (activeWritingSession?.status === "running") {
-      const paused = {
-        ...activeWritingSession,
-        accruedSeconds: getActiveWritingSeconds(activeWritingSession),
-        resumedAt: undefined,
-        status: "paused" as const,
-      };
-      if (activeProject) saveActiveWritingSession(activeProject.id, paused);
-      setActiveWritingSession(paused);
-      setNotice("已暂停当前码字会话，返回本章后可继续。");
-    }
-    setActiveChapter(chapter.id);
-    setChapterGuide(
-      readChapterGuide(activeProject?.id || "demo-project", chapter.id) ||
-        emptyChapterGuide(chapter.id),
-    );
-    setDraft(
-      savedChapters.find((item) => item.id === chapter.id)?.content ||
-        (activeProject?.id === "demo-project" && chapter.id === 1
-          ? initialDraft
-          : ""),
-    );
-    setView("write");
-  };
-
-  const toggleWritingSession = () => {
-    if (!activeProject || !currentChapter) {
-      setNotice("请先添加一个章节，再开始码字。 ");
-      return;
-    }
-    const now = new Date();
-    if (!activeWritingSession) {
-      const session: ActiveWritingSession = {
-        id: `writing-${Date.now()}`,
-        chapterId: activeChapter,
-        startedAt: now.toISOString(),
-        startWordCount: wordCount,
-        accruedSeconds: 0,
-        resumedAt: now.toISOString(),
-        status: "running",
-      };
-      saveActiveWritingSession(activeProject.id, session);
-      setActiveWritingSession(session);
-      setSessionClock(now.getTime());
-      return;
-    }
-    if (activeWritingSession.chapterId !== activeChapter) {
-      setNotice(
-        `第${activeWritingSession.chapterId}章的码字会话仍在暂停中，请先回到该章节结束它。`,
-      );
-      return;
-    }
-    const next =
-      activeWritingSession.status === "running"
-        ? {
-            ...activeWritingSession,
-            accruedSeconds: getActiveWritingSeconds(
-              activeWritingSession,
-              now.getTime(),
-            ),
-            resumedAt: undefined,
-            status: "paused" as const,
-          }
-        : {
-            ...activeWritingSession,
-            resumedAt: now.toISOString(),
-            status: "running" as const,
-          };
-    saveActiveWritingSession(activeProject.id, next);
-    setActiveWritingSession(next);
-    setSessionClock(now.getTime());
-  };
-
-  const endWritingSession = () => {
-    if (
-      !activeProject ||
-      !activeWritingSession ||
-      activeWritingSession.chapterId !== activeChapter
-    )
-      return;
-    const endedAt = new Date();
-    const session: WritingSession = {
-      id: activeWritingSession.id,
-      chapterId: activeWritingSession.chapterId,
-      startedAt: activeWritingSession.startedAt,
-      endedAt: endedAt.toISOString(),
-      startWordCount: activeWritingSession.startWordCount,
-      endWordCount: wordCount,
-      activeSeconds: getActiveWritingSeconds(
-        activeWritingSession,
-        endedAt.getTime(),
-      ),
+  const newNote = () => {
+    if (composingRef.current) return;
+    const editor = editorRef.current;
+    if (!editor || editor.selectionStart === editor.selectionEnd) return;
+    capture();
+    const pending: PendingNote = {
+      chapterId: activeChapterRef.current,
+      start: editor.selectionStart,
+      end: editor.selectionEnd,
+      quote: editor.value.slice(editor.selectionStart, editor.selectionEnd),
     };
-    const nextSessions = [session, ...writingSessions].slice(0, 60);
-    saveWritingSessions(activeProject.id, nextSessions);
-    saveActiveWritingSession(activeProject.id, null);
-    setWritingSessions(nextSessions);
-    setActiveWritingSession(null);
-    setSessionClock(endedAt.getTime());
-    const netWords = session.endWordCount - session.startWordCount;
-    setNotice(
-      `本次码字已记录：${netWords >= 0 ? "+" : ""}${netWords.toLocaleString()} 字。`,
-    );
+    pendingNoteRef.current = pending;
+    setPendingNote(pending);
+    setNoteText("");
+    panelOwnerRef.current = editor;
+    setSelectionPos(null);
+    setPeek(null);
+    dialogModeRef.current = "newnote";
+    setDialogMode("newnote");
   };
 
-  const generateContinuation = async () => {
-    if (!modelConfig.apiKey.trim()) {
-      setNotice("请先在模型与偏好设置中配置 API Key，续写不会修改正文。");
+  const submitNote = (event: FormEvent) => {
+    event.preventDefault();
+    const text = noteTextRef.current.trim();
+    const pending = pendingNoteRef.current;
+    const project = activeProjectRef.current;
+    if (!text || !pending || !project) return;
+    const note: WhiteNote = {
+      ...pending,
+      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+      text,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...notesRef.current, note];
+    notesRef.current = next;
+    setNotes(next);
+    try {
+      saveWhiteNotes(project.id, next);
+    } catch {
+      /* ignore */
+    }
+    closePanel(true);
+  };
+
+  const deleteNote = (id: string) => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    const next = notesRef.current.filter((note) => note.id !== id);
+    notesRef.current = next;
+    setNotes(next);
+    try {
+      saveWhiteNotes(project.id, next);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const locateNote = (note: WhiteNote) => {
+    closePanel(false);
+    locate(note.start, note.end);
+  };
+
+  const toggleFocus = () => {
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    const liveSnapshot = {
+      start: editor?.selectionStart ?? 0,
+      end: editor?.selectionEnd ?? 0,
+      scrollTop: viewport?.scrollTop ?? 0,
+    };
+    capture();
+    setPeek(null);
+    setSelectionPos(null);
+    const entering = !focusModeRef.current;
+    let snapshot = liveSnapshot;
+    if (entering) {
+      if (dialogModeRef.current) closePanel(false);
+      focusSnapshotRef.current = {
+        projectId: activeProjectIdRef.current,
+        chapterId: activeChapterRef.current,
+        ...liveSnapshot,
+      };
+    } else if (
+      focusSnapshotRef.current &&
+      focusSnapshotRef.current.projectId === activeProjectIdRef.current &&
+      focusSnapshotRef.current.chapterId === activeChapterRef.current
+    ) {
+      const { start, end, scrollTop } = focusSnapshotRef.current;
+      snapshot = { start, end, scrollTop };
+    }
+    if (!entering) focusSnapshotRef.current = null;
+    const next = entering;
+    focusModeRef.current = next;
+    setFocusMode(next);
+    pendingRestoreRef.current = {
+      projectId: activeProjectIdRef.current,
+      chapterId: activeChapterRef.current,
+      ...snapshot,
+      focus: true,
+    };
+    if (!next) setDeckAutoHidden(false);
+    // Force the restore layout effect to run even though the chapter id is unchanged.
+    setRestoreTick((tick) => tick + 1);
+  };
+
+  const saveNow = async (options: { showPanel?: boolean; silent?: boolean } = {}) => {
+    const showPanel = options.showPanel ?? true;
+    const silent = options.silent ?? false;
+    const project = activeProjectRef.current;
+    const chapterId = activeChapterRef.current;
+    if (!project) return;
+    const chapter = project.chapters.find((item) => item.id === chapterId);
+    if (!chapter) {
+      if (!silent) setNotice("请先添加一个章节。");
+      return;
+    }
+    if (savingRef.current) return;
+    const content = editorValue();
+    const existingSaved = readSavedChapters(project.id);
+    const previous = existingSaved.find((item) => item.id === chapterId);
+    const previousTime = previous ? Date.parse(previous.savedAt) : 0;
+    const nextChapter: SavedChapter = {
+      id: chapterId,
+      title: chapter.title,
+      content,
+      savedAt: new Date(Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString(),
+    };
+    const nextSaved = [...existingSaved.filter((item) => item.id !== chapterId), nextChapter].sort((a, b) => a.id - b.id);
+    const words = count(content);
+    savingRef.current = true;
+    try {
+      await saveSavedChapter(project.id, project.title, nextChapter);
+      saveSavedChapters(project.id, nextSaved);
+      saveChapterVersion(project.id, { ...nextChapter, wordCount: words });
+      const nextProjects = readProjects().map((item) =>
+        item.id !== project.id
+          ? item
+          : {
+              ...item,
+              chapters: item.chapters.map((entry) =>
+                entry.id !== chapterId
+                  ? entry
+                  : { ...entry, words: words.toLocaleString("zh-CN"), status: "ready" as const },
+              ),
+            },
+      );
+      saveProjects(nextProjects);
+      projectsRef.current = nextProjects;
+      setProjects(nextProjects);
+      savedChaptersRef.current = nextSaved;
+      setSavedChapters(nextSaved);
+      draftsRef.current = { ...draftsRef.current, [chapterId]: content };
+      persistDraftNow();
+      capture();
+      persistPositionNow();
+      if (showPanel) setChangePanelOpen(true);
+      const config = readModelConfig();
+      const charter = readCreativeCharter(project.id);
+      const report = await recordChapterSave(project.id, previous, nextChapter);
+      setActiveReportId(report.id);
+      refreshReports(project.id, chapterId);
+      void analyzeSaveReport(project.id, previous, nextChapter, config, charter)
+        .catch((error) => console.error("无法完成本章变化提取", error))
+        .finally(() => refreshReports(project.id, chapterId));
+      if (!silent) setNotice("已保存到本机。");
+    } catch (error) {
+      if (!silent) setNotice(`保存失败，正文仍在编辑器中：${error instanceof Error ? error.message : "未知错误"}`);
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  const resolveChange = async (reportId: string, changeId: string, action: "confirm" | "ignore") => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    await resolveInboxChange(project.id, reportId, changeId, { type: action });
+    refreshReports(project.id, activeChapterRef.current);
+    setNotice(action === "confirm" ? "已确认，将进入下一章 AI 上下文。" : "已忽略，不进入 AI 上下文。");
+  };
+
+  const continueWithHandoff = async () => {
+    const project = activeProjectRef.current;
+    if (!project || aiBusy) return;
+    const config = readModelConfig();
+    if (!config.apiKey.trim()) {
+      setNotice("请先在完整工作台配置模型与 API Key。");
       return;
     }
     setAiBusy(true);
     try {
-      const continuation = await generateNovelContinuation(modelConfig, draft, {
-        project: activeProject,
-        chapters: savedChapters,
-        analysis: storyAnalysis,
-        library: readLibrary(activeProject?.id || "demo-project"),
-        skills: availableSkills(skills),
-        charter: creativeCharter,
+      const continuation = await generateNovelContinuation(config, editorValue(), {
+        project,
+        chapters: savedChaptersRef.current,
+        analysis: readStoryAnalysis(project.id),
+        library: readLibrary(project.id),
+        skills: availableSkills(readSkills(project.id)),
+        charter: readCreativeCharter(project.id),
       });
-      setDraft((current) => `${current}\n\n${continuation}`);
-      setNotice("已将模型续写插入正文，可继续编辑或撤销。");
+      const previous = editorValue();
+      const next = `${previous}${previous.trim() ? "\n\n" : ""}${continuation.trim()}`;
+      const editor = editorRef.current;
+      if (editor) {
+        editor.value = next;
+        const max = next.length;
+        editor.focus({ preventScroll: true });
+        editor.setSelectionRange(max, max);
+      }
+      commitInput(next);
+      persistDraftNow();
+      persistPositionNow();
+      setNotice("已将模型续写插入正文，可继续编辑或保存。");
     } catch (error) {
-      setNotice(
-        `续写失败：${error instanceof Error ? error.message : "未知错误"}`,
-      );
+      setNotice(`续写失败：${error instanceof Error ? error.message : "未知错误"}`);
     } finally {
       setAiBusy(false);
     }
   };
 
-  const saveDraft = async () => {
-    if (!activeProject || !currentChapter) {
-      setNotice("请先添加一个章节。 ");
-      return;
-    }
-    const nextChapter: SavedChapter = {
-      id: activeChapter,
-      title: currentChapter.title,
-      content: draft,
-      savedAt: new Date().toISOString(),
-    };
-    const nextSaved = [
-      ...savedChapters.filter((item) => item.id !== activeChapter),
-      nextChapter,
-    ].sort((a, b) => a.id - b.id);
-    setSaving(true);
-    try {
-      await saveSavedChapter(
-        activeProject.id,
-        activeProject.title,
-        nextChapter,
-      );
-      saveSavedChapters(activeProject.id, nextSaved);
-      saveChapterVersion(activeProject.id, { ...nextChapter, wordCount });
-      setSavedChapters(nextSaved);
-      updateChapters(
-        activeProject.chapters.map((chapter) =>
-          chapter.id === activeChapter
-            ? { ...chapter, words: wordCount.toLocaleString(), status: "ready" }
-            : chapter,
-        ),
-      );
-      setNotice("已保存到本地作品库。故事 Agent 正在整理已保存内容。");
-      void runStoryAgent(nextSaved, "save");
-    } catch (error) {
-      setNotice(
-        `保存失败，正文仍在编辑器中：${error instanceof Error ? error.message : "未知错误"}`,
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openHistory = () => {
-    if (!activeProject || !currentChapter) {
-      setNotice("请先添加并保存一个章节。");
-      return;
-    }
-    setHistory(readChapterHistory(activeProject.id, currentChapter.id));
-    setHistoryOpen(true);
-  };
-
   const restoreVersion = (version: ChapterVersion) => {
-    setDraft(version.content);
-    setHistoryOpen(false);
-    setNotice("已恢复历史版本到编辑器，请确认后点击保存。");
+    const editor = editorRef.current;
+    const chapterId = activeChapterRef.current;
+    const previous = draftsRef.current[chapterId] ?? "";
+    if (editor) editor.value = version.content;
+    adjustNotes(previous, version.content);
+    const next = { ...draftsRef.current, [chapterId]: version.content };
+    draftsRef.current = next;
+    setDrafts(next);
+    persistDraftNow();
+    resizeEditor();
+    closePanel(false);
+    const max = version.content.length;
+    if (editor) {
+      editor.focus({ preventScroll: true });
+      editor.setSelectionRange(max, max);
+      resizeEditor();
+    }
+    capture();
+    updateProgress();
+    updateDeckAutoHide();
+    setNotice("已恢复历史版本到编辑器，请确认后按 ⌘S 保存。");
   };
 
-  const exportProject = () => {
-    if (!activeProject) return;
-    const chaptersForExport = activeProject.chapters.map((chapter) => ({
-      ...chapter,
-      content:
-        savedChapters.find((item) => item.id === chapter.id)?.content || "",
-    }));
-    const markdown = `# ${activeProject.title}\n\n${chaptersForExport.map((chapter) => `## 第${chapter.id}章 ${chapter.title}\n\n${chapter.content || "（尚未保存正文）"}`).join("\n\n")}`;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(
-      new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
-    );
-    link.download = `${activeProject.title}.md`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
-    setNotice("已导出 Markdown 文件。");
+  const openLegacy = async () => {
+    closePanel(false);
+    await saveNow({ showPanel: false, silent: true });
+    setLegacyOpen(true);
   };
 
-  const chooseImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setImporting(true);
-    setImportError("");
+  const closeLegacy = () => {
+    setLegacyOpen(false);
+    const nextProjects = readProjects();
+    const nextActiveId = readActiveProjectId(nextProjects);
+    setProjects(nextProjects);
+    projectsRef.current = nextProjects;
+    pendingRestoreRef.current = null;
+    saveActiveProjectId(nextActiveId);
+    setActiveProjectId(nextActiveId);
+    setSessionReloadTick((tick) => tick + 1);
+  };
+
+  const jumpSearch = (match: SearchMatch) => {
+    closePanel(false);
+    navigate(match.chapterId, match.matchTitle ? { start: 0, end: 0 } : { start: match.start, end: match.end });
+  };
+
+  const endPeek = () => setPeek(null);
+
+  const segmentAt = (clientX: number) => {
+    const track = trackRef.current;
+    if (!track) return { chapterId: activeChapterRef.current, index: 0, pct: 0 };
+    const r = track.getBoundingClientRect();
+    const buttons = Array.from(track.querySelectorAll<HTMLButtonElement>(".segment"));
+    const pct = Math.min(99.9, Math.max(0, ((clientX - r.left) / r.width) * 100));
+    let index = buttons.findIndex((button) => clientX <= button.getBoundingClientRect().right);
+    if (index < 0) index = Math.max(0, buttons.length - 1);
+    const chapterId = Number(buttons[index]?.dataset.chapter);
+    return { chapterId, index, pct };
+  };
+
+  const showPeekFor = (index: number, pct: number, keyboard: boolean, mode: PeekState["mode"]) => {
+    setPeek({ index, pct, keyboard, mode });
+  };
+
+  const segmentPreview = (index: number, keyboard: boolean, mode: PeekState["mode"], button?: HTMLButtonElement | null) => {
+    const track = trackRef.current;
+    const project = activeProjectRef.current;
+    if (!track || !project) return;
+    const buttons = Array.from(track.querySelectorAll<HTMLButtonElement>(".segment"));
+    const target = button ?? buttons[index];
+    if (!target) return;
+    const r = track.getBoundingClientRect();
+    const b = target.getBoundingClientRect();
+    const pct = Math.min(99.9, Math.max(0, ((b.left + b.width / 2 - r.left) / r.width) * 100));
+    showPeekFor(index, pct, keyboard, mode);
+  };
+
+  const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (composingRef.current || !event.isPrimary || event.button !== 0) return;
+    const target = event.target as Element;
+    if (!target.closest(".segment")) return;
+    event.preventDefault();
+    ignoreHoverRef.current = true;
+    capture();
+    setSelectionPos(null);
+    const track = trackRef.current;
+    if (!track) return;
+    track.setPointerCapture(event.pointerId);
+    const gesture: Gesture = {
+      id: event.pointerId,
+      x: event.clientX,
+      drag: false,
+      timer: window.setTimeout(() => {
+        const current = gestureRef.current;
+        if (!current) return;
+        current.drag = true;
+        const hit = segmentAt(current.x);
+        showPeekFor(hit.index, hit.pct, false, "hold");
+      }, 245),
+    };
+    gestureRef.current = gesture;
+  };
+
+  const handleTrackPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || event.pointerId !== gesture.id) return;
+    if (Math.abs(event.clientX - gesture.x) > 5) gesture.drag = true;
+    if (gesture.drag) {
+      const hit = segmentAt(event.clientX);
+      showPeekFor(hit.index, hit.pct, false, "hold");
+    }
+  };
+
+  const finishGesture = (event: ReactPointerEvent<HTMLDivElement>, tap: boolean) => {
+    const gesture = gestureRef.current;
+    if (!gesture || event.pointerId !== gesture.id) return;
+    const didDrag = gesture.drag;
+    window.clearTimeout(gesture.timer);
+    gestureRef.current = null;
+    setPeek(null);
+    if (tap && !didDrag) {
+      const hit = segmentAt(event.clientX);
+      if (hit.chapterId) navigate(hit.chapterId);
+    }
+  };
+
+  const handleTrackKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const button = (event.target as Element).closest<HTMLButtonElement>(".segment");
+    const project = activeProjectRef.current;
+    if (!button || !project) return;
+    const index = Number(button.dataset.chapter);
+    const chapterIndex = project.chapters.findIndex((chapter) => chapter.id === index);
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const nextIndex =
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? project.chapters.length - 1
+            : Math.min(project.chapters.length - 1, Math.max(0, chapterIndex + (event.key === "ArrowRight" ? 1 : -1)));
+      const nextButton = trackRef.current?.querySelector<HTMLButtonElement>(`.segment[data-chapter="${project.chapters[nextIndex]?.id}"]`);
+      nextButton?.focus({ preventScroll: true });
+      if (nextButton) segmentPreview(nextIndex, true, "keyboard", nextButton);
+    } else if (event.key === " ") {
+      event.preventDefault();
+      if (event.repeat) return;
+      spacePreviewRef.current = true;
+      segmentPreview(chapterIndex, true, "keyboard", button);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      endPeek();
+      editorRef.current?.focus({ preventScroll: true });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      endPeek();
+      navigate(index);
+    }
+  };
+
+  // actionsRef provides stable access for global listeners without stale closures.
+  const actionsRef = useRef({
+    closePanel,
+    openSearchFromKeyboard,
+    newNote,
+    toggleFocus,
+    saveNow,
+    navigate,
+    goBack,
+    persistPositionNow,
+    persistDraftNow,
+    capture,
+    updateProgress,
+    updateSelection,
+    updateDeckAutoHide,
+    positionPanel,
+    updateSelectionFromMeta: updateSelection,
+  });
+  actionsRef.current = {
+    closePanel,
+    openSearchFromKeyboard,
+    newNote,
+    toggleFocus,
+    saveNow,
+    navigate,
+    goBack,
+    persistPositionNow,
+    persistDraftNow,
+    capture,
+    updateProgress,
+    updateSelection,
+    updateDeckAutoHide,
+    positionPanel,
+    updateSelectionFromMeta: updateSelection,
+  };
+
+  // Initial storage boot + demo seed.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const location = await initializePersistentStorage();
+        if (cancelled) return;
+        setStorageFallback(location.mode === "browser" && !testLocalStorage());
+        const seeded = await ensureWhiteWorkspace();
+        if (cancelled) return;
+        setProjects(seeded.projects);
+        projectsRef.current = seeded.projects;
+        activeProjectIdRef.current = seeded.activeProjectId;
+        setActiveProjectId(seeded.activeProjectId);
+        setReady(true);
+      } catch (error) {
+        if (cancelled) return;
+        const fallbackProjects = readProjects();
+        setProjects(fallbackProjects);
+        projectsRef.current = fallbackProjects;
+        const id = readActiveProjectId(fallbackProjects);
+        activeProjectIdRef.current = id;
+        setActiveProjectId(id);
+        setReady(true);
+        setNotice(`本地作品库未启动，将使用兼容模式：${error instanceof Error ? error.message : "未知错误"}`);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load the active work's drafts, notes, chapter, caret/selection and scroll.
+  useLayoutEffect(() => {
+    if (!ready || !activeProjectId) return;
+    const project = projectsRef.current.find((item) => item.id === activeProjectId);
+    if (!project) return;
+    const saved = readSavedChapters(project.id);
+    const storedDrafts = readWhiteDrafts(project.id);
+    const map: Record<number, string> = {};
+    for (const chapter of project.chapters) {
+      const key = String(chapter.id);
+      map[chapter.id] =
+        storedDrafts[key] ??
+        saved.find((item) => item.id === chapter.id)?.content ??
+        (project.id === "demo-project" && chapter.id === 1 ? initialDraft : "");
+    }
+    draftsRef.current = map;
+    setDrafts(map);
+    savedChaptersRef.current = saved;
+    setSavedChapters(saved);
+    notesRef.current = readWhiteNotes(project.id);
+    setNotes(notesRef.current);
+    setBackStack([]);
+    backStackRef.current = [];
+    setChangePanelOpen(false);
+    setPeek(null);
+    setHandoffDismissed(false);
+    setTitleCompact(false);
+    compactRef.current = false;
+    setDeckAutoHidden(false);
+
+    const pending = pendingRestoreRef.current;
+    let chapterId = project.chapters[0]?.id ?? 0;
+    let restore: SessionPosition = { start: 0, end: 0, scrollTop: 0 };
+    let focus = true;
+    let shouldLocate = false;
+    if (pending && pending.projectId === project.id && project.chapters.some((chapter) => chapter.id === pending.chapterId)) {
+      chapterId = pending.chapterId;
+      restore = { start: pending.start, end: pending.end, scrollTop: pending.scrollTop };
+      focus = pending.focus ?? true;
+      shouldLocate = pending.locate ?? false;
+    } else {
+      const stored = readWritingPosition(project.id);
+      if (stored && project.chapters.some((chapter) => chapter.id === stored.chapterId)) {
+        chapterId = stored.chapterId;
+        const text = map[chapterId] ?? "";
+        const start = Math.max(0, Math.min(text.length, Math.trunc(Number.isFinite(stored.cursorOffset) ? stored.cursorOffset : 0)));
+        const hasRange = Number.isFinite(stored.selectionEnd) && stored.selectionEnd !== stored.cursorOffset;
+        const end = hasRange
+          ? Math.max(start, Math.min(text.length, Math.trunc(stored.selectionEnd as number)))
+          : start;
+        restore = {
+          start,
+          end,
+          scrollTop: Math.max(0, Number.isFinite(stored.scrollTop) ? stored.scrollTop : 0),
+        };
+      }
+    }
+    pendingRestoreRef.current = null;
+    sessionPositionsRef.current = new Map([[chapterId, restore]]);
+    pendingRestoreRef.current = {
+      projectId: project.id,
+      chapterId,
+      ...restore,
+      focus,
+      locate: shouldLocate,
+    };
+    activeChapterRef.current = chapterId;
+    setActiveChapterId(chapterId);
+    const nextReports = listSaveReports(project.id, chapterId);
+    setReports(nextReports);
+    setActiveReportId(nextReports[0]?.id ?? null);
+    setHandoffTick((tick) => tick + 1);
+    setRestoreTick((tick) => tick + 1);
+  }, [ready, activeProjectId, sessionReloadTick]);
+
+  // Paint the chapter textarea, restore selection/scroll and focus after chapter/project changes.
+  useLayoutEffect(() => {
+    if (!ready || !activeProject) return;
+    const pending = pendingRestoreRef.current;
+    const editor = editorRef.current;
+    const viewport = viewportRef.current;
+    if (!editor || !viewport) return;
+    const chapterId = activeChapterRef.current;
+    const chapterDraft = draftsRef.current[chapterId] ?? "";
+    suppressRef.current = true;
+    if (editor.value !== chapterDraft) editor.value = chapterDraft;
+    resizeEditor();
+    const pos =
+      pending && pending.chapterId === chapterId
+        ? { start: pending.start, end: pending.end, scrollTop: pending.scrollTop }
+        : sessionPositionsRef.current.get(chapterId) ?? { start: 0, end: 0, scrollTop: 0 };
+    const max = chapterDraft.length;
+    const start = Math.max(0, Math.min(max, pos.start));
+    const end = Math.max(start, Math.min(max, pos.end));
+    if (pending?.focus !== false) editor.focus({ preventScroll: true });
+    editor.setSelectionRange(start, end);
+    viewport.scrollTop = Math.max(0, pos.scrollTop);
+    resizeEditor();
+    viewport.scrollTop = Math.max(0, pos.scrollTop);
+    suppressRef.current = false;
+    if (pending?.locate) {
+      const [, y] = markerPoint(start);
+      const v = viewport.getBoundingClientRect();
+      if (y < v.top + 82 || y > v.bottom - (focusModeRef.current ? 40 : 106)) {
+        viewport.scrollBy(0, y - v.top - v.height * 0.45);
+      }
+    }
+    pendingRestoreRef.current = null;
+    updateProgress();
+    updateSelection();
+    updateDeckAutoHide();
+    if (activeProject.id) safeWritePosition(activeProject.id, {
+      chapterId,
+      cursorOffset: start,
+      scrollTop: viewport.scrollTop,
+      ...(end !== start ? { selectionEnd: end } : {}),
+    });
+    sessionPositionsRef.current.set(chapterId, { start, end, scrollTop: viewport.scrollTop });
+  }, [ready, activeProjectId, activeChapterId, restoreTick]);
+
+  // Subscribe to serial handoff updates for the active project.
+  useEffect(() => {
+    if (!ready || !activeProjectId) return;
+    const refresh = () => refreshReports(activeProjectIdRef.current, activeChapterRef.current);
+    refresh();
+    const unsubscribe = subscribeSerialHandoff(activeProjectId, refresh);
+    return unsubscribe;
+  }, [ready, activeProjectId]);
+
+  // Reset dismissed handoff whenever the cursor leaves the chapter start / blank condition.
+  const isBlank = draft.trim().length === 0;
+  const atChapterStart = progress.start === 0 && progress.end === 0;
+  const handoffEligible = Boolean(activeProject && activeIndex > 0 && (atChapterStart || isBlank));
+  useEffect(() => {
+    if (!handoffEligible) setHandoffDismissed(false);
+  }, [handoffEligible, activeChapterId]);
+
+  // Focus for dialog content and panel positioning.
+  useLayoutEffect(() => {
+    if (!dialogMode) return;
+    if (dialogMode === "search") {
+      const timer = window.setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (dialogMode === "newnote") {
+      const timer = window.setTimeout(() => noteInputRef.current?.focus({ preventScroll: true }), 0);
+      return () => window.clearTimeout(timer);
+    }
+    positionPanel();
+    const first = panelRef.current?.querySelector<HTMLElement>(".result");
+    if (first) first.focus({ preventScroll: true });
+    return undefined;
+  }, [dialogMode]);
+
+  useEffect(() => {
+    if (!dialogMode || dialogMode === "search") return;
+    positionPanel();
+  }, [dialogMode, notes.length, activeProjectId, activeChapterId, reports.length]);
+
+  // Notice auto-dismiss.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 3400);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // Global keyboard shortcuts, outside-click closing, selection, scroll & resize listeners.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || composingRef.current || event.keyCode === 229) return;
+      const actions = actionsRef.current;
+      const mode = dialogModeRef.current;
+      if (mode) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          actions.closePanel(true);
+        }
+        return;
+      }
+      if (event.metaKey && !event.altKey && !event.shiftKey && event.code === "KeyF" && !focusModeRef.current) {
+        event.preventDefault();
+        actions.openSearchFromKeyboard();
+        return;
+      }
+      if (event.metaKey && !event.altKey && !event.shiftKey && event.code === "KeyS") {
+        event.preventDefault();
+        actions.capture();
+        void actions.saveNow({ showPanel: true });
+        return;
+      }
+      if (event.metaKey && event.altKey && event.code === "ArrowDown" && !focusModeRef.current) {
+        event.preventDefault();
+        trackRef.current?.querySelector<HTMLButtonElement>('.segment[aria-current="true"]')?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.metaKey && event.altKey && event.code === "KeyA") {
+        event.preventDefault();
+        actions.newNote();
+        return;
+      }
+      if (event.metaKey && event.shiftKey && !event.altKey && event.code === "KeyE") {
+        event.preventDefault();
+        actions.toggleFocus();
+        return;
+      }
+      if (event.key === "Escape") {
+        const selectionVisible = Boolean(selectionBarRef.current && !selectionBarRef.current.hidden);
+        if (event.target === editorRef.current && selectionVisible) {
+          setSelectionPos(null);
+          return;
+        }
+        if (focusModeRef.current) {
+          event.preventDefault();
+          actions.toggleFocus();
+          return;
+        }
+        if (gestureRef.current || spacePreviewRef.current || document.querySelector(".peek")) {
+          event.preventDefault();
+          gestureRef.current = null;
+          spacePreviewRef.current = false;
+          setPeek(null);
+          return;
+        }
+      }
+    };
+
+    const onOutsidePointer = (event: PointerEvent) => {
+      const mode = dialogModeRef.current;
+      if (!mode || mode === "search") return;
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      if (target.closest("[data-panel-trigger]")) return;
+      actionsRef.current.closePanel(true);
+      if (!target.closest("input, textarea, button, a, select, [contenteditable='true']")) {
+        event.preventDefault();
+      }
+    };
+
+    const onSelectionChange = () => {
+      if (suppressRef.current || composingRef.current) return;
+      if (document.activeElement !== editorRef.current) return;
+      const actions = actionsRef.current;
+      actions.capture();
+      actions.updateProgress();
+      actions.updateSelection();
+      actions.updateDeckAutoHide();
+    };
+
+    const onResize = () => {
+      const actions = actionsRef.current;
+      setPeek(null);
+      resizeEditor();
+      actions.capture();
+      actions.updateProgress();
+      actions.updateSelection();
+      actions.positionPanel();
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      const deck = deckRef.current;
+      if (!deck) return;
+      const rect = deck.getBoundingClientRect();
+      const inZone =
+        (event.clientX >= rect.left - 24 &&
+          event.clientX <= rect.right + 24 &&
+          event.clientY >= rect.top - 16 &&
+          event.clientY <= window.innerHeight) ||
+        (event.clientY >= window.innerHeight - 112 &&
+          event.clientX >= window.innerWidth / 2 - 360 &&
+          event.clientX <= window.innerWidth / 2 + 360);
+      if (inZone !== deckHoveredRef.current) {
+        deckHoveredRef.current = inZone;
+        setDeckHovered(inZone);
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " " && spacePreviewRef.current) {
+        spacePreviewRef.current = false;
+        setPeek(null);
+      }
+    };
+
+    const onPageHide = () => {
+      actionsRef.current.capture();
+      actionsRef.current.persistDraftNow();
+      actionsRef.current.persistPositionNow();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onOutsidePointer);
+    document.addEventListener("selectionchange", onSelectionChange);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onOutsidePointer);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, []);
+
+  const deckCollapsed = deckAutoHidden && !deckHovered && !deckFocused && !focusMode;
+
+  const handoff = useMemo(() => {
+    if (!activeProject || !handoffEligible) return null;
+    void handoffTick;
     try {
-      const text = await importTextFile(file);
-      setImportText(text);
-      setImportFileName(file.name);
-      setImportOpen(true);
-    } catch (error) {
-      setImportError(error instanceof Error ? error.message : "导入失败。");
-      setImportOpen(true);
-    } finally {
-      setImporting(false);
+      return readWritingHandoff(activeProject, activeChapterId, draft);
+    } catch {
+      return null;
     }
+  }, [activeProject, activeChapterId, draft, handoffEligible, handoffTick, savedChapters]);
+
+  const handoffEntries = useMemo<HandoffEntry[]>(() => {
+    if (!handoff || !activeProject || activeIndex < 0) return [];
+    const entries: HandoffEntry[] = [];
+    for (const fact of handoff.facts) {
+      if (entries.length >= 3) break;
+      const evidence = fact.evidence?.[0];
+      entries.push({
+        id: `fact-${fact.id}`,
+        label: "已确认前情",
+        title: fact.title,
+        detail: fact.detail,
+        evidence: evidence as VersionEvidence | undefined,
+      });
+    }
+    for (const thread of handoff.dueForeshadowing) {
+      if (entries.length >= 3) break;
+      entries.push({
+        id: `thread-${thread.id}`,
+        label: "待回收伏笔",
+        title: thread.title,
+        detail: "本章预计回应的伏笔线索。",
+        evidence: (thread.latestMention ?? thread.planted) as VersionEvidence,
+      });
+    }
+    if (entries.length < 3) {
+      const earlier = activeProject.chapters.slice(0, activeIndex).reverse();
+      for (const chapter of earlier) {
+        if (entries.length >= 3) break;
+        if (entries.some((entry) => entry.evidence?.chapterId === chapter.id)) continue;
+        const content = draftsRef.current[chapter.id] ?? "";
+        const paragraphs = content
+          .split(/\n\s*\n/u)
+          .map((part) => part.trim())
+          .filter(Boolean);
+        const last = paragraphs[paragraphs.length - 1] ?? "";
+        const plain = last.replace(/^　　/, "");
+        if (!plain) continue;
+        const excerpt = Array.from(plain).slice(0, 64).join("");
+        const offset = Math.max(0, content.indexOf(excerpt));
+        entries.push({
+          id: `local-${chapter.id}`,
+          label: "前情摘录",
+          title: `第 ${activeProject.chapters.findIndex((item) => item.id === chapter.id) + 1} 章 · ${chapter.title}`,
+          detail: excerpt,
+          evidence: {
+            chapterId: chapter.id,
+            chapterTitle: chapter.title,
+            excerpt,
+            offset,
+            savedAt: "",
+          },
+        });
+      }
+    }
+    return entries;
+  }, [handoff, activeProject, activeIndex]);
+
+  const showHandoff =
+    ready &&
+    handoffEligible &&
+    !handoffDismissed &&
+    !focusMode &&
+    !dialogMode &&
+    !changePanelOpen &&
+    !legacyOpen;
+
+  const activeReport = reports.find((report) => report.id === activeReportId) ?? reports[0] ?? null;
+  const confirmedCount = activeProject ? confirmedStoryFacts(activeProject.id).length : 0;
+
+  const currentChaptersForTrack = activeProject?.chapters ?? [];
+  const peekChapter = peek && activeProject ? activeProject.chapters[peek.index] : undefined;
+  const peekDraft = peekChapter ? drafts[peekChapter.id] ?? "" : "";
+  const peekText = peekDraft
+    .split(/\n\s*\n/u)
+    .filter((text) => text.trim())
+    .slice(-2)
+    .map((text) => text.trim())
+    .join("\n");
+
+  const beginSearchComposition = () => {
+    composingRef.current = true;
+  };
+  const endSearchComposition = (event: ReactCompositionEvent<HTMLInputElement>) => {
+    composingRef.current = false;
+    setCommittedQuery(event.currentTarget.value);
+  };
+  const editorCompositionStart = () => {
+    composingRef.current = true;
+    setSelectionPos(null);
+  };
+  const editorCompositionEnd = (event: ReactCompositionEvent<HTMLTextAreaElement>) => {
+    composingRef.current = false;
+    commitInput(event.currentTarget.value);
   };
 
-  const applyImport = (mode: "replace" | "append") => {
-    if (!importText) return;
-    setDraft((current) =>
-      mode === "replace"
-        ? importText
-        : `${current.trimEnd()}${current.trim() ? "\n\n" : ""}${importText}`,
-    );
-    setImportOpen(false);
-    setImportText("");
-    setImportFileName("");
-    setNotice(
-      mode === "replace"
-        ? "已导入并替换当前编辑器内容，请确认后保存。"
-        : "已将导入内容追加到编辑器末尾，请确认后保存。",
-    );
-  };
-
-  const createItem = () => {
-    const title = creationTitle.trim();
-    if (!title) return;
-    if (creationMode === "project") {
-      const project: NovelProject = {
-        id: `project-${Date.now()}`,
-        title,
-        createdAt: new Date().toISOString(),
-        chapters: [],
-      };
-      const nextProjects = [...projects, project];
-      setProjects(nextProjects);
-      saveProjects(nextProjects);
-      saveActiveProjectId(project.id);
-      setActiveProjectId(project.id);
-      setActiveChapter(0);
-      setChapterGuide(emptyChapterGuide(0));
-      setCreativeCharter(readCreativeCharter(project.id));
-      setDraft("");
-      setSavedChapters([]);
-      setStoryAnalysis(null);
-      setSkills([]);
-      setEditorPreferences(readEditorPreferences(project.id));
-      setActiveWritingSession(null);
-      setWritingSessions([]);
-      setSessionClock(Date.now());
-      setView("write");
-      setCreationMode(null);
-      setCreationTitle("");
-      setNotice(`已新建作品「${title}」，现在添加第一章。`);
-      return;
-    }
-    if (creationMode === "chapter" && activeProject) {
-      const chapter: Chapter = {
-        id: Math.max(0, ...activeProject.chapters.map((item) => item.id)) + 1,
-        title,
-        words: "草稿",
-        status: "draft",
-      };
-      updateChapters([...activeProject.chapters, chapter]);
-      setActiveChapter(chapter.id);
-      setChapterGuide(emptyChapterGuide(chapter.id));
-      setDraft("");
-      setCreationMode(null);
-      setCreationTitle("");
-      setView("write");
-      setNotice(`已添加第${chapter.id}章「${title}」。`);
-    }
-  };
-
-  const currentSkills = availableSkills(skills);
-  const persistSkills = (next: WritingSkill[]) => {
-    if (!activeProject) return;
-    saveSkills(activeProject.id, next);
-    setSkills(next);
-  };
-  const persistEditorPreferences = (next: EditorPreferences) => {
-    if (!activeProject) return;
-    saveEditorPreferences(activeProject.id, next);
-    setEditorPreferences(next);
-  };
-  const persistCreativeCharter = (next: CreativeCharter) => {
-    if (!activeProject) return;
-    saveCreativeCharter(activeProject.id, next);
-    setCreativeCharter(next);
-    setNotice("创作宪章已保存，后续 Agent 会遵守这些规则。");
-  };
-  const persistChapterGuide = (next: ChapterGuide) => {
-    if (!activeProject) return;
-    const guide = { ...next, updatedAt: new Date().toISOString() };
-    saveChapterGuide(activeProject.id, guide);
-    setChapterGuide(guide);
-  };
-  const updateMemoryStatus = (memoryId: string, status: StoryMemoryStatus) => {
-    if (!activeProject || !storyAnalysis?.memories) return;
-    const next = {
-      ...storyAnalysis,
-      memories: storyAnalysis.memories.map((memory) =>
-        memory.id === memoryId
-          ? { ...memory, status, updatedAt: new Date().toISOString() }
-          : memory,
-      ),
-    };
-    saveStoryAnalysis(activeProject.id, next);
-    setStoryAnalysis(next);
-  };
-  const updateMemory = (memoryId: string, title: string, detail: string) => {
-    if (
-      !activeProject ||
-      !storyAnalysis?.memories ||
-      !title.trim() ||
-      !detail.trim()
-    )
-      return;
-    const next = {
-      ...storyAnalysis,
-      memories: storyAnalysis.memories.map((memory) =>
-        memory.id === memoryId
-          ? {
-              ...memory,
-              title: title.trim(),
-              detail: detail.trim(),
-              status: "confirmed" as const,
-              origin: "author" as const,
-              updatedAt: new Date().toISOString(),
-            }
-          : memory,
-      ),
-    };
-    saveStoryAnalysis(activeProject.id, next);
-    setStoryAnalysis(next);
-    setNotice("已将故事记忆改为作者确认的设定。");
-  };
-  const dismissCheck = (checkId: string) => {
-    if (!activeProject || !storyAnalysis) return;
-    const dismissedCheckIds = Array.from(
-      new Set([...(storyAnalysis.dismissedCheckIds || []), checkId]),
-    );
-    const next = { ...storyAnalysis, dismissedCheckIds };
-    saveStoryAnalysis(activeProject.id, next);
-    setStoryAnalysis(next);
-    setNotice("已标记为有意改动，后续将不再提示此检查。");
-  };
-  const openEvidence = (evidence: StoryEvidence) => {
-    const chapter = activeProject?.chapters.find(
-      (item) => item.id === evidence.chapterId,
-    );
-    if (!chapter) {
-      setNotice("来源章节当前不可用。");
-      return;
-    }
-    selectChapter(chapter);
-    setNotice(`已打开第${chapter.id}章，可核对引用原文。`);
-  };
-  const adoptWorkshopDecision = (round: WorkshopRound) => {
-    if (!activeProject) return "";
-    const conclusion =
-      [...round.messages]
-        .reverse()
-        .find((message) => message.phase === "revision") ||
-      round.messages[round.messages.length - 1];
-    if (!conclusion) {
-      setNotice("圆桌尚未形成可采纳的结论。");
-      return "";
-    }
-    const base = storyAnalysis || fallbackAnalysis(savedChapters);
-    const existing = base.decisions?.find(
-      (decision) => decision.sourceRoundId === round.id,
-    );
-    if (existing) return existing.id;
-    const decision: StoryDecision = {
-      id: `decision-${Date.now()}`,
-      title: round.brief,
-      detail: conclusion.content,
-      sourceRoundId: round.id,
-      createdAt: new Date().toISOString(),
-    };
-    const next = {
-      ...base,
-      decisions: [decision, ...(base.decisions || [])].slice(0, 24),
-      updatedAt: new Date().toISOString(),
-    };
-    saveStoryAnalysis(activeProject.id, next);
-    setStoryAnalysis(next);
-    setNotice("已采纳为创作决定，后续 Agent 会参考这项取舍。");
-    return decision.id;
-  };
-
-  if (!repositoryLocation)
+  if (!ready) {
     return (
-      <main className="repository-loading">
-        <BookOpen size={24} weight="fill" />
+      <main className="white-loading">
         <strong>正在打开本地作品库…</strong>
-        <span>首次启动会将已有作品迁移到 SQLite。</span>
       </main>
     );
+  }
+
+  const workTitle = activeProject?.title ?? "未命名作品";
+  const chapterLabel = activeIndex >= 0 ? `第 ${activeIndex + 1} 章` : "第 1 章";
+  const previousChapter = activeIndex > 0 ? activeProject?.chapters[activeIndex - 1] : undefined;
+  const previousChapterLabel = previousChapter ? `第 ${activeIndex} 章` : "";
+
+  const renderPanelContent = () => {
+    if (!activeProject) return null;
+    if (dialogMode === "chapters") {
+      return (
+        <>
+          <div className="dlg-head">
+            <h2 id="dialog-title">章节目录</h2>
+            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+              <WhiteIcon name="close" size={15} />
+            </button>
+          </div>
+          <div className="dialog-body">
+            {activeProject.chapters.map((chapter, index) => {
+              const chapterDraft = drafts[chapter.id] ?? "";
+              const active = chapter.id === activeChapterId;
+              return (
+                <button
+                  className="result"
+                  key={chapter.id}
+                  onClick={() => {
+                    closePanel(false);
+                    navigate(chapter.id);
+                  }}
+                >
+                  <b>{pad(index)}</b>
+                  <span>
+                    {chapter.title}
+                    <small>{fmt(count(chapterDraft))} 字</small>
+                  </span>
+                  <WhiteIcon name={active ? "check" : "right"} size={16} />
+                </button>
+              );
+            })}
+            <p className="empty">按住圆点滑动预览 · ⌘⌥↓ 聚焦章节导航</p>
+          </div>
+        </>
+      );
+    }
+    if (dialogMode === "works") {
+      return (
+        <>
+          <div className="dlg-head">
+            <h2 id="dialog-title">切换作品</h2>
+            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+              <WhiteIcon name="close" size={15} />
+            </button>
+          </div>
+          <div className="dialog-body works-list">
+            {projects.map((project, index) => {
+              const isActive = project.id === activeProjectId;
+              let chapterId = activeChapterId;
+              if (!isActive) {
+                const pos = readWritingPosition(project.id);
+                chapterId =
+                  pos && project.chapters.some((chapter) => chapter.id === pos.chapterId)
+                    ? pos.chapterId
+                    : project.chapters[0]?.id ?? 0;
+              }
+              const chapter = project.chapters.find((item) => item.id === chapterId);
+              return (
+                <button
+                  className="result work-result"
+                  key={project.id}
+                  onClick={() => {
+                    closePanel(false);
+                    switchProject(project.id);
+                  }}
+                >
+                  <span className={`cover ${index % 2 === 1 ? "alt" : ""}`}>
+                    <WhiteIcon name={index % 2 === 1 ? "roof" : "cover"} />
+                  </span>
+                  <span>
+                    {project.title}
+                    <small>
+                      {project.chapters.length} 章 · {chapter?.title ?? "暂无章节"}
+                    </small>
+                  </span>
+                  <WhiteIcon name={isActive ? "check" : "right"} size={16} />
+                </button>
+              );
+            })}
+            <div className="panel-footer">
+              <button
+                className="link-action"
+                onClick={() => {
+                  void openLegacy();
+                }}
+              >
+                完整工作台（AI 续写 · 模型设置 · 故事线）↗
+              </button>
+              <p className="panel-note">故事 Agent、创作宪章、Skills、资料库、导入导出与码字统计均在完整工作台。</p>
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (dialogMode === "notes") {
+      return (
+        <>
+          <div className="dlg-head">
+            <h2 id="dialog-title">本章批注</h2>
+            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+              <WhiteIcon name="close" size={15} />
+            </button>
+          </div>
+          <div className="dialog-body">
+            {currentChapterNotes.length ? (
+              currentChapterNotes.map((note) => (
+                <section className="note-entry" key={note.id}>
+                  <blockquote>
+                    {note.quote}
+                    {note.orphan ? " · 原文已修改" : ""}
+                  </blockquote>
+                  <p>{note.text}</p>
+                  {!note.orphan && (
+                    <button className="result note-locate" onClick={() => locateNote(note)}>
+                      定位原文 ↗
+                    </button>
+                  )}
+                  <button className="delete" onClick={() => deleteNote(note.id)}>
+                    删除批注
+                  </button>
+                </section>
+              ))
+            ) : (
+              <p className="empty">选中一段正文即可添加批注。</p>
+            )}
+          </div>
+        </>
+      );
+    }
+    if (dialogMode === "newnote") {
+      return (
+        <>
+          <div className="dlg-head">
+            <h2 id="dialog-title">添加批注</h2>
+            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+              <WhiteIcon name="close" size={15} />
+            </button>
+          </div>
+          <div className="dialog-body">
+            <blockquote>{pendingNote?.quote}</blockquote>
+            <form id="note-form" onSubmit={submitNote}>
+              <textarea
+                ref={noteInputRef}
+                id="new-note"
+                aria-label="批注内容"
+                required
+                placeholder="写下批注"
+                value={noteText}
+                onChange={(event) => setNoteText(event.target.value)}
+              />
+              <button className="primary" type="submit">
+                保存批注
+              </button>
+            </form>
+          </div>
+        </>
+      );
+    }
+    if (dialogMode === "history") {
+      const history = readChapterHistory(activeProject.id, activeChapterId);
+      return (
+        <>
+          <div className="dlg-head">
+            <h2 id="dialog-title">版本历史</h2>
+            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+              <WhiteIcon name="close" size={15} />
+            </button>
+          </div>
+          <div className="dialog-body">
+            {history.length ? (
+              history.map((version, index) => (
+                <button
+                  className="result history-result"
+                  key={`${version.savedAt}-${index}`}
+                  onClick={() => restoreVersion(version)}
+                >
+                  <span>
+                    {new Date(version.savedAt).toLocaleString("zh-CN")}
+                    <small>
+                      {version.wordCount.toLocaleString("zh-CN")} 字 · 点击恢复到编辑器
+                    </small>
+                  </span>
+                  <WhiteIcon name="right" size={16} />
+                </button>
+              ))
+            ) : (
+              <p className="empty">保存正文后，这里会保留最近 30 个版本。恢复后仍需按 ⌘S 确认保存。</p>
+            )}
+          </div>
+        </>
+      );
+    }
+    return null;
+  };
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div className="window-controls" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
-        <div className="workspace-name">
-          <BookOpen size={19} weight="fill" />
-          <span>墨舟</span>
-          <span className="workspace-separator">/</span>
-          <strong>{activeProject?.title}</strong>
-          <CaretDown size={14} />
-        </div>
-        <div className="topbar-actions">
+    <div className={`white-app ${focusMode ? "focus" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}>
+      <header className="top">
+        <button
+          className="work"
+          data-panel-trigger
+          ref={workButtonRef}
+          aria-label="切换作品"
+          aria-expanded={dialogMode === "works"}
+          onClick={() => openPanel("works", workButtonRef.current)}
+        >
+          <span className={`cover ${activeProjectId === "rooftop-library" || projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "alt" : ""}`}>
+            <WhiteIcon name={projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "roof" : "cover"} />
+          </span>
+          <span className="work-text">
+            <small>墨舟 · 写作</small>
+            <strong id="work-name">{workTitle}</strong>
+          </span>
+          <span id="work-arrow">
+            <WhiteIcon name="down" style={{ width: 13, height: 13, color: "var(--muted)" }} />
+          </span>
+        </button>
+        <div className="tools glass" role="group" aria-label="写作工具">
           <button
-            className="quiet-action"
-            onClick={() => void saveDraft()}
-            disabled={saving}
+            className="tool"
+            data-panel-trigger
+            data-action="search"
+            ref={searchButtonRef}
+            data-tip="搜索全文 · ⌘F"
+            aria-label="搜索全文"
+            aria-keyshortcuts="Meta+F"
+            aria-expanded={dialogMode === "search"}
+            onClick={() => openPanel("search", searchButtonRef.current)}
           >
-            <Check size={17} weight="bold" />
-            {saving ? "保存中" : "保存"}
+            <WhiteIcon name="search" />
           </button>
-          <label
-            className={`quiet-action import-action ${importing ? "disabled" : ""}`}
+          <button
+            className="tool"
+            data-panel-trigger
+            data-action="notes"
+            ref={notesButtonRef}
+            data-tip="本章批注"
+            aria-label={`本章批注${currentChapterNotes.length ? `，${currentChapterNotes.length} 条` : ""}`}
+            aria-expanded={dialogMode === "notes"}
+            onClick={() => openPanel("notes", notesButtonRef.current)}
           >
-            <FileArrowUp size={16} />
-            {importing ? "正在导入" : "导入"}
-            <input
-              type="file"
-              accept=".txt,.md,.doc,.docx,text/plain,text/markdown,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              onChange={(event) => void chooseImport(event)}
-              disabled={importing}
-            />
-          </label>
-          <WritingSessionSummary
-            session={
-              activeWritingSession?.chapterId === activeChapter
-                ? activeWritingSession
-                : null
-            }
-            wordCount={wordCount}
-            elapsedSeconds={
-              activeWritingSession?.chapterId === activeChapter
-                ? getActiveWritingSeconds(activeWritingSession, sessionClock)
-                : 0
-            }
-            onToggle={toggleWritingSession}
-            onEnd={endWritingSession}
-            onOpenHistory={() => setWritingHistoryOpen(true)}
-          />
-          <button className="quiet-action" onClick={openHistory}>
-            <ClockCounterClockwise size={17} />
-            历史
+            <WhiteIcon name="note" />
+            {currentChapterNotes.length > 0 && (
+              <span className="badge" id="note-count">
+                {currentChapterNotes.length}
+              </span>
+            )}
           </button>
-          <button className="quiet-action" onClick={() => setSkillsOpen(true)}>
-            <Sparkle size={16} weight="fill" />
-            Skills
+          <button
+            className="tool"
+            data-action="focus"
+            ref={focusButtonRef}
+            data-tip={`${focusMode ? "退出专注" : "专注"} · ⌘⇧E`}
+            aria-label={focusMode ? "退出专注" : "专注"}
+            aria-pressed={focusMode}
+            aria-keyshortcuts="Meta+Shift+E"
+            onClick={toggleFocus}
+          >
+            <WhiteIcon name={focusMode ? "unfocus" : "focus"} />
           </button>
-          <button className="quiet-action" onClick={() => setCharterOpen(true)}>
-            <BookBookmark size={16} weight="fill" />
-            创作宪章
-          </button>
-          <button className="export-action" onClick={exportProject}>
-            <Export size={16} />
-            导出
-          </button>
-          <ToolButton
-            icon={GearSix}
-            label="模型与偏好设置"
-            onClick={() => setSettingsOpen(true)}
-          />
         </div>
       </header>
-      <div className="workbench">
-        <aside className="sidebar">
-          <button
-            className="new-project"
-            onClick={() => {
-              setCreationMode("project");
-              setCreationTitle("");
-            }}
-          >
-            <Plus size={17} weight="bold" />
-            新建作品
-          </button>
-          <select
-            className="project-switcher"
-            value={activeProject?.id}
-            onChange={(event) => selectProject(event.target.value)}
-            aria-label="切换作品"
-          >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.title}
-              </option>
-            ))}
-          </select>
-          <nav aria-label="工作区导航">
-            {navItems.map(({ label, icon: Icon, view: itemView }) => (
-              <button
-                key={label}
-                className={`nav-item ${view === itemView ? "selected" : ""}`}
-                onClick={() => setView(itemView)}
-              >
-                <Icon
-                  size={19}
-                  weight={view === itemView ? "fill" : "regular"}
-                />
-                {label}
-              </button>
-            ))}
-          </nav>
-          <div className="sidebar-rule" />
-          <div className="project-label">本书结构</div>
-          <button className="tree-row open">
-            <CaretDown size={15} />
-            <BookOpen size={16} weight="fill" />
-            {activeProject?.title}
-            <span className="tree-count">
-              {activeProject?.chapters.length || 0}
+
+      <main
+        className="viewport"
+        id="viewport"
+        ref={viewportRef}
+        onScroll={(event) => {
+          if (suppressRef.current) return;
+          const top = event.currentTarget.scrollTop;
+          if (!compactRef.current && top > 96) {
+            compactRef.current = true;
+            setTitleCompact(true);
+          } else if (compactRef.current && top < 36) {
+            compactRef.current = false;
+            setTitleCompact(false);
+          }
+          updateSelection();
+          updateDeckAutoHide();
+          if (dialogModeRef.current === "newnote") positionPanel();
+          window.clearTimeout(scrollTimerRef.current);
+          scrollTimerRef.current = window.setTimeout(() => {
+            capture();
+            persistPositionNow();
+          }, 100);
+        }}
+      >
+        <article className="manuscript">
+          <div className="meta">
+            <span>
+              <WhiteIcon name="paragraph" style={{ width: 16, height: 16 }} />
             </span>
-          </button>
-          <button className="tree-row indent">
-            <CaretDown size={15} />
-            <span>第一卷 · 回城</span>
-            <span className="tree-count">
-              {activeProject?.chapters.length || 0}
-            </span>
-          </button>
-          {activeProject?.chapters.map((chapter) => (
+            <span>{chapterLabel}</span>
+          </div>
+          <h1 id="chapter-name" className={titleCompact ? "is-compact" : ""}>
+            {currentChapter?.title ?? "未命名章节"}
+          </h1>
+          <div className="byline">
+            <span id="chapter-count">{fmt(wordCount)} 字</span>
+            <span className="dot-divider" />
             <button
-              className={`chapter-row ${chapter.id === activeChapter ? "selected" : ""}`}
-              key={chapter.id}
-              onClick={() => selectChapter(chapter)}
+              className="saved"
+              type="button"
+              title="立即保存 · ⌘S"
+              onClick={() => void saveNow({ showPanel: true })}
             >
-              <span className={`chapter-state ${chapter.status}`} />
-              <span>
-                第{chapter.id}章 {chapter.title}
-              </span>
+              <WhiteIcon name="cloud" style={{ width: 14, height: 14, color: "var(--tool-text)" }} />
+              <span role="status">{saveStatusText}</span>
             </button>
-          ))}
-          <button
-            className="add-chapter"
-            onClick={() => {
-              setCreationMode("chapter");
-              setCreationTitle("");
-            }}
-          >
-            <Plus size={15} />
-            添加章节
-          </button>
-          <div className="sidebar-bottom">
             <button
-              className="model-pill"
-              onClick={() => setSettingsOpen(true)}
+              className="history-link"
+              data-panel-trigger
+              ref={historyButtonRef}
+              aria-expanded={dialogMode === "history"}
+              title="版本历史：每次保存都会保留一个章节版本"
+              onClick={() => openPanel("history", historyButtonRef.current)}
             >
-              <span className="status-dot" />
-              {modelConfig.model}
-              <CaretDown size={13} />
-            </button>
-            <button className="profile-button" aria-label="账户">
-              陆
+              <WhiteIcon name="history" style={{ width: 13, height: 13 }} />
+              版本历史
             </button>
           </div>
-        </aside>
-        <section className="content-pane">
-          {view === "write" ? (
-            <WritingView
-              {...{
-                activeChapter,
-                chapterTitle: currentChapter?.title || "未命名章节",
-                draft,
-                setDraft,
-                wordCount,
-                aiBusy,
-                generateContinuation,
-                setChatOpen,
-                chatOpen,
-                rightPanel,
-                setRightPanel,
-                storyAnalysis,
-                agentBusy,
-                modelConfig,
-                savedChapters,
-                project: activeProject,
-                library: readLibrary(activeProject?.id || "demo-project"),
-                skills: currentSkills,
-                charter: creativeCharter,
-                editorPreferences,
-                onEditorPreferencesChange: persistEditorPreferences,
-                onRunAgent: () => void runStoryAgent(savedChapters, "manual"),
-                chapterGuide,
-                onChapterGuideChange: persistChapterGuide,
-                onMemoryStatusChange: updateMemoryStatus,
-                onMemoryEdit: updateMemory,
-                onDismissCheck: dismissCheck,
-                onOpenEvidence: openEvidence,
-              }}
-            />
-          ) : view === "workshop" ? (
-            <CreativeWorkshop
-              projectId={activeProject?.id || "demo-project"}
-              config={modelConfig}
-              project={activeProject}
-              chapters={savedChapters}
-              analysis={storyAnalysis}
-              library={readLibrary(activeProject?.id || "demo-project")}
-              skills={currentSkills}
-              charter={creativeCharter}
-              onWrite={() => setView("write")}
-              onAdoptDecision={adoptWorkshopDecision}
-            />
-          ) : (
-            <WorkspaceView
-              view={view}
-              onWrite={() => setView("write")}
-              analysis={storyAnalysis}
-              projectId={activeProject?.id || "demo-project"}
+          <textarea
+            id="writer"
+            ref={editorRef}
+            className="writer"
+            aria-label="章节正文"
+            rows={1}
+            spellCheck={false}
+            defaultValue=""
+            onInput={(event) => {
+              const value = event.currentTarget.value;
+              resizeEditor();
+              if (!composingRef.current && !(event.nativeEvent as InputEvent).isComposing) {
+                commitInput(value);
+              }
+            }}
+            onCompositionStart={editorCompositionStart}
+            onCompositionEnd={editorCompositionEnd}
+            onSelect={() => {
+              if (suppressRef.current) return;
+              capture();
+              updateProgress();
+              updateSelection();
+              updateDeckAutoHide();
+            }}
+            onBlur={(event) => {
+              if (event.relatedTarget !== selectionBarRef.current) setSelectionPos(null);
+              capture();
+              persistDraftNow();
+              persistPositionNow();
+              setDeckAutoHidden(false);
+            }}
+            onFocus={() => {
+              updateDeckAutoHide();
+            }}
+            onClick={() => {
+              updateDeckAutoHide();
+              updateSelection();
+            }}
+            onKeyUp={() => {
+              updateDeckAutoHide();
+              updateProgress();
+              updateSelection();
+            }}
+          />
+        </article>
+      </main>
+
+      <footer
+        className="deck glass"
+        id="deck"
+        aria-label="章节导航"
+        ref={deckRef}
+        data-collapsed={deckCollapsed ? "true" : "false"}
+        onFocusCapture={() => setDeckFocused(true)}
+        onBlurCapture={(event) => {
+          if (!deckRef.current?.contains(event.relatedTarget as Node | null)) setDeckFocused(false);
+        }}
+      >
+        {backStack.length > 0 && (
+          <button
+            className="return glass"
+            data-action="back"
+            onClick={goBack}
+          >
+            <WhiteIcon name="back" style={{ width: 15, height: 15 }} />
+            返回写作位置
+          </button>
+        )}
+        <button
+          className="round"
+          data-panel-trigger
+          data-action="chapters"
+          ref={chaptersButtonRef}
+          data-tip="章节目录 · ⌘⌥↓ 聚焦导航"
+          aria-label="章节目录"
+          aria-expanded={dialogMode === "chapters"}
+          onClick={() => openPanel("chapters", chaptersButtonRef.current)}
+        >
+          <WhiteIcon name="list" style={{ width: 18, height: 18 }} />
+        </button>
+        <div
+          className="track"
+          id="track"
+          ref={trackRef}
+          role="group"
+          aria-label="章节导航。点选跳章，按住滑动临时预览。方向键预览，回车跳章。"
+          onPointerDown={handleTrackPointerDown}
+          onPointerMove={handleTrackPointerMove}
+          onPointerUp={(event) => finishGesture(event, true)}
+          onPointerCancel={(event) => finishGesture(event, false)}
+          onLostPointerCapture={(event) => finishGesture(event, false)}
+          onKeyDown={handleTrackKeyDown}
+          onPointerLeave={() => {
+            ignoreHoverRef.current = false;
+            if (!gestureRef.current && !spacePreviewRef.current) setPeek(null);
+          }}
+          onBlur={(event) => {
+            if (!trackRef.current?.contains(event.relatedTarget as Node | null)) {
+              if (!spacePreviewRef.current) setPeek(null);
+            }
+          }}
+        >
+          {currentChaptersForTrack.map((chapter, index) => {
+            const isCurrent = chapter.id === activeChapterId;
+            const chapterDraft = drafts[chapter.id] ?? "";
+            return (
+              <button
+                key={chapter.id}
+                className="segment"
+                data-chapter={chapter.id}
+                aria-current={isCurrent}
+                aria-label={`第 ${index + 1} 章 ${chapter.title}，${fmt(count(chapterDraft))} 字`}
+                onPointerEnter={(event) => {
+                  if (
+                    event.pointerType === "mouse" &&
+                    !gestureRef.current &&
+                    !spacePreviewRef.current &&
+                    !ignoreHoverRef.current
+                  ) {
+                    segmentPreview(index, false, "hover", event.currentTarget);
+                  }
+                }}
+                onClick={(event) => {
+                  if (event.detail === 0 && !composingRef.current) {
+                    endPeek();
+                    navigate(chapter.id);
+                  }
+                }}
+              >
+                {isCurrent ? (
+                  <>
+                    <span className="seg-num">{pad(index)}</span>
+                    <span className="seg-label">{chapter.title}</span>
+                  </>
+                ) : (
+                  <span className="dot" />
+                )}
+              </button>
+            );
+          })}
+          {peek && (
+            <div
+              className="probe"
+              id="probe"
+              aria-hidden="true"
+              style={{ left: `${peek.pct}%` }}
             />
           )}
-        </section>
-        {notice && (
-          <div className="toast">
-            <CheckCircle size={18} weight="fill" />
-            {notice}
+        </div>
+        <span
+          className="dock-progress"
+          id="location"
+          aria-label={`${fmt(progress.offset)} / ${fmt(progress.total)} 字`}
+        >
+          {progress.percent}%
+        </span>
+      </footer>
+
+      {peek && peekChapter && (
+        <div
+          className="peek glass"
+          id="peek"
+          role="region"
+          aria-label="临时章末预览"
+          style={{
+            left: `${Math.max(
+              15,
+              Math.min(
+                window.innerWidth - Math.min(454, window.innerWidth - 30) - 15,
+                (trackRef.current?.getBoundingClientRect().left ?? 0) +
+                  ((trackRef.current?.getBoundingClientRect().width ?? 0) * peek.pct) / 100 -
+                  Math.min(454, window.innerWidth - 30) / 2,
+              ),
+            )}px`,
+          }}
+        >
+          <div className="peek-header">
+            <span>第 {peek.index + 1} 章 · 章末预览</span>
+            <span>{peek.keyboard ? "回车跳章 · Esc 关闭" : peek.mode === "hover" ? "点击跳章" : "松手回到正文"}</span>
           </div>
-        )}
-        {settingsOpen && (
-          <ModelSettings
-            config={modelConfig}
-            onClose={() => setSettingsOpen(false)}
-            onSaved={(nextConfig) => {
-              saveModelConfig(nextConfig);
-              setModelConfig(nextConfig);
-              setSettingsOpen(false);
-              setNotice("模型配置已保存到本地。");
-            }}
-          />
-        )}
-        {skillsOpen && (
-          <SkillManager
-            skills={skills}
-            onChange={persistSkills}
-            onClose={() => setSkillsOpen(false)}
-          />
-        )}
-        {charterOpen && (
-          <CreativeCharterModal
-            charter={creativeCharter}
-            onClose={() => setCharterOpen(false)}
-            onSaved={persistCreativeCharter}
-          />
-        )}
-        {historyOpen && (
-          <div
-            className="modal-backdrop"
-            role="presentation"
-            onMouseDown={() => setHistoryOpen(false)}
+          <h2>{peekChapter.title}</h2>
+          <p>{peekText || "本章暂无正文"}</p>
+        </div>
+      )}
+
+      {selectionPos && (
+        <button
+          id="selection"
+          ref={selectionBarRef}
+          className="selection"
+          aria-keyshortcuts="Meta+Alt+A"
+          style={{ left: selectionPos.left, top: selectionPos.top }}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={newNote}
+        >
+          <WhiteIcon name="add" style={{ width: 15, height: 15 }} />
+          添加批注
+        </button>
+      )}
+
+      {showHandoff && (
+        <HandoffPanel
+          previousEnding={handoff?.previousEnding}
+          previousChapterLabel={previousChapterLabel}
+          entries={handoffEntries}
+          onJumpEnding={(evidence) => jumpToEvidence(evidence, { pushStack: true })}
+          onJumpEntry={(evidence) => jumpToEvidence(evidence, { pushStack: true })}
+          onDismiss={() => setHandoffDismissed(true)}
+          onContinue={() => void continueWithHandoff()}
+          busy={aiBusy}
+          hasModel={Boolean(readModelConfig().apiKey.trim())}
+        />
+      )}
+
+      <ChangePanel
+        open={changePanelOpen && !focusMode && !legacyOpen}
+        report={activeReport}
+        chapterLabel={chapterLabel}
+        confirmedCount={confirmedCount}
+        onClose={() => setChangePanelOpen(false)}
+        onReturnToText={(evidence) => jumpToEvidence(evidence)}
+        onResolve={(reportId, changeId, action) => void resolveChange(reportId, changeId, action)}
+      />
+
+      {dialogMode === "search" && (
+        <div
+          className="modal-layer"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) event.preventDefault();
+          }}
+        >
+          <section
+            className="dialog search-dialog glass"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dialog-title"
+            ref={panelRef as RefObject<HTMLElement | null>}
           >
-            <section
-              className="history-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="history-title"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <header>
-                <div>
-                  <span>章节版本</span>
-                  <h2 id="history-title">{currentChapter?.title}</h2>
-                </div>
-                <button onClick={() => setHistoryOpen(false)} aria-label="关闭">
-                  <X size={19} />
-                </button>
-              </header>
-              <div className="history-list">
-                {history.length ? (
-                  history.map((version, index) => (
-                    <button
-                      key={`${version.savedAt}-${index}`}
-                      onClick={() => restoreVersion(version)}
-                    >
-                      <b>{new Date(version.savedAt).toLocaleString("zh-CN")}</b>
-                      <span>
-                        {version.wordCount.toLocaleString()} 字 ·
-                        点击恢复到编辑器
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <p>保存正文后，这里会保留最近 30 个版本。</p>
-                )}
-              </div>
-            </section>
-          </div>
-        )}
-        {writingHistoryOpen && (
-          <div
-            className="modal-backdrop"
-            role="presentation"
-            onMouseDown={() => setWritingHistoryOpen(false)}
-          >
-            <section
-              className="history-modal writing-history-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="writing-history-title"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <header>
-                <div>
-                  <span>码字记录</span>
-                  <h2 id="writing-history-title">{activeProject?.title}</h2>
-                </div>
-                <button
-                  onClick={() => setWritingHistoryOpen(false)}
-                  aria-label="关闭"
-                >
-                  <X size={19} />
-                </button>
-              </header>
-              <div className="history-list">
-                {writingSessions.length ? (
-                  writingSessions.map((session) => {
-                    const netWords =
-                      session.endWordCount - session.startWordCount;
-                    const speed =
-                      session.activeSeconds > 0
-                        ? Math.max(
-                            0,
-                            Math.round(netWords / (session.activeSeconds / 60)),
-                          )
-                        : 0;
-                    return (
-                      <div className="writing-history-row" key={session.id}>
-                        <b>
-                          {new Date(session.endedAt).toLocaleString("zh-CN")}
-                        </b>
-                        <span>
-                          第{session.chapterId}章 · {netWords >= 0 ? "+" : ""}
-                          {netWords.toLocaleString()} 字 ·{" "}
-                          {Math.floor(session.activeSeconds / 3600)
-                            .toString()
-                            .padStart(2, "0")}
-                          :
-                          {Math.floor((session.activeSeconds % 3600) / 60)
-                            .toString()
-                            .padStart(2, "0")}
-                          :
-                          {(session.activeSeconds % 60)
-                            .toString()
-                            .padStart(2, "0")}{" "}
-                          · {speed.toLocaleString()} 字/分
-                        </span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <p>结束一次码字后，这里会保留最近 60 次记录。</p>
-                )}
-              </div>
-            </section>
-          </div>
-        )}
-        {importOpen && (
-          <div
-            className="modal-backdrop"
-            role="presentation"
-            onMouseDown={() => setImportOpen(false)}
-          >
-            <section
-              className="import-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="import-title"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <header>
-                <div>
-                  <span>导入正文</span>
-                  <h2 id="import-title">
-                    {importError ? "无法导入文件" : importFileName}
-                  </h2>
-                  <p>
-                    {importError ||
-                      `已提取 ${importText.replace(/\s/g, "").length.toLocaleString()} 字，将写入当前章节。`}
-                  </p>
-                </div>
-                <button onClick={() => setImportOpen(false)} aria-label="关闭">
-                  <X size={19} />
-                </button>
-              </header>
-              {!importError && (
-                <div className="import-preview">
-                  {importText.slice(0, 800)}
-                  {importText.length > 800 ? "…" : ""}
-                </div>
-              )}
-              <footer>
-                <button
-                  className="secondary-action"
-                  onClick={() => setImportOpen(false)}
-                >
-                  取消
-                </button>
-                {!importError && (
-                  <>
-                    <button
-                      className="secondary-action"
-                      onClick={() => applyImport("append")}
-                    >
-                      追加到末尾
-                    </button>
-                    <button
-                      className="primary-action"
-                      onClick={() => applyImport("replace")}
-                    >
-                      替换当前正文
-                    </button>
-                  </>
-                )}
-              </footer>
-            </section>
-          </div>
-        )}
-        {creationMode && (
-          <div
-            className="modal-backdrop"
-            role="presentation"
-            onMouseDown={() => setCreationMode(null)}
-          >
-            <section
-              className="create-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="create-title"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <header>
-                <div>
-                  <span>
-                    {creationMode === "project" ? "新作品" : "新章节"}
-                  </span>
-                  <h2 id="create-title">
-                    {creationMode === "project"
-                      ? "给作品取个名字"
-                      : "给章节取个名字"}
-                  </h2>
-                </div>
-                <button onClick={() => setCreationMode(null)} aria-label="关闭">
-                  <X size={19} />
-                </button>
-              </header>
-              <label>
-                名称
-                <input
-                  autoFocus
-                  value={creationTitle}
-                  onChange={(event) => setCreationTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") createItem();
-                  }}
-                  placeholder={
-                    creationMode === "project"
-                      ? "例如：长安夜航"
-                      : "例如：旧信与铜钱"
+            <div className="dlg-head">
+              <h2 id="dialog-title">搜索作品</h2>
+              <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
+                <WhiteIcon name="close" size={15} />
+              </button>
+            </div>
+            <label className="search-input">
+              <WhiteIcon name="search" style={{ width: 17, height: 17 }} />
+              <input
+                id="query"
+                ref={searchInputRef}
+                type="text"
+                placeholder="输入章名或正文词句"
+                aria-label="搜索章名或正文"
+                autoComplete="off"
+                value={searchInput}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSearchInput(value);
+                  if (!composingRef.current && !(event.nativeEvent as InputEvent).isComposing) {
+                    setCommittedQuery(value);
                   }
-                />
-              </label>
-              <footer>
-                <button
-                  className="secondary-action"
-                  onClick={() => setCreationMode(null)}
-                >
-                  取消
-                </button>
-                <button
-                  className="primary-action"
-                  onClick={createItem}
-                  disabled={!creationTitle.trim()}
-                >
-                  {creationMode === "project" ? "创建作品" : "添加章节"}
-                </button>
-              </footer>
-            </section>
-          </div>
-        )}
-      </div>
-    </main>
+                }}
+                onCompositionStart={beginSearchComposition}
+                onCompositionEnd={endSearchComposition}
+                onKeyDown={(event) => {
+                  if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    panelRef.current?.querySelector<HTMLButtonElement>(".result")?.focus({ preventScroll: true });
+                  } else if (event.key === "Enter") {
+                    event.preventDefault();
+                    const first = panelRef.current?.querySelector<HTMLButtonElement>(".result");
+                    if (first) first.click();
+                  }
+                }}
+              />
+            </label>
+            <div id="results" className="results">
+              {!committedQuery.trim() ? (
+                <p className="empty">输入章名或正文中的词句。</p>
+              ) : searchMatches.length ? (
+                searchMatches.map((match, index) => (
+                  <button
+                    className="result"
+                    key={`${match.chapterId}-${match.matchTitle}-${index}`}
+                    data-result={index}
+                    onClick={() => jumpSearch(match)}
+                    onKeyDown={(event) => {
+                      if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                        event.preventDefault();
+                        const rows = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>(".result") ?? []);
+                        const currentIndex = rows.indexOf(event.currentTarget);
+                        const nextIndex =
+                          (currentIndex + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
+                        rows[nextIndex]?.focus({ preventScroll: true });
+                      } else if (event.key === "Enter") {
+                        event.preventDefault();
+                        jumpSearch(match);
+                      }
+                    }}
+                  >
+                    <b>{pad(match.chapterIndex)}</b>
+                    <span>
+                      {match.title}
+                      {!match.matchTitle && (
+                        <small>
+                          {match.before}
+                          <mark>{match.match}</mark>
+                          {match.after}
+                        </small>
+                      )}
+                    </span>
+                    <WhiteIcon name="right" style={{ width: 16, height: 16, color: "var(--emphasis)", marginLeft: "auto" }} />
+                  </button>
+                ))
+              ) : (
+                <p className="empty">没有找到匹配内容。</p>
+              )}
+            </div>
+            <div className="command-help">
+              <span>
+                <kbd>↓</kbd> 选结果
+              </span>
+              <span>
+                <kbd>↵</kbd> 跳转
+              </span>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {dialogMode && dialogMode !== "search" && (
+        <section
+          className={`dialog panel-dialog mode-${dialogMode} glass`}
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="dialog-title"
+          ref={panelRef as RefObject<HTMLElement | null>}
+          style={{ left: panelStyle.left, top: panelStyle.top, width: dialogMode === "chapters" || dialogMode === "works" ? 340 : 358, maxHeight: panelStyle.maxHeight }}
+        >
+          {renderPanelContent()}
+        </section>
+      )}
+
+      {notice && (
+        <div className="w-toast" role="status">
+          {notice}
+        </div>
+      )}
+
+      {legacyOpen && (
+        <div className="legacy-overlay">
+          <Suspense fallback={<div className="legacy-loading">正在打开完整工作台…</div>}>
+            <LegacyApp />
+          </Suspense>
+          <button className="legacy-exit glass" onClick={closeLegacy}>
+            返回纯白写作
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
