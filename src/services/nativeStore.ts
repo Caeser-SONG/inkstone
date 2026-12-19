@@ -19,7 +19,11 @@ function isTauriRuntime() {
 }
 
 function localInkstoneEntries() {
-  return Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("inkstone.")).map((key) => [key, localStorage.getItem(key) || ""]));
+  try {
+    return Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("inkstone.")).map((key) => [key, localStorage.getItem(key) || ""]));
+  } catch {
+    return {};
+  }
 }
 
 export async function initializeNativeStore(): Promise<{ location: StorageLocation; entries: Record<string, string> }> {

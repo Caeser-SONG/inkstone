@@ -1,4 +1,6 @@
 import { requestChatCompletion } from "./model";
+import { versionEvidence } from "./versionText";
+import type { ImpactTrigger, InboxCandidate, InboxChangeKind } from "../types/serialHandoff";
 import type { CreativeCharter, ModelConfig, SavedChapter, StoryAnalysis, StoryBeat, StoryChange, StoryCharacter, StoryCheck, StoryEvidence, StoryMemory, StoryMemoryKind, StoryRelation } from "../types/story";
 
 type AgentPayload = Omit<StoryAnalysis, "updatedAt" | "source" | "changes" | "decisions" | "dismissedCheckIds">;
@@ -15,8 +17,8 @@ function evidenceFrom(chapterList: SavedChapter[], raw: unknown): StoryEvidence[
     const value = entry as { chapterId?: unknown; excerpt?: unknown };
     const chapter = chapterList.find((item) => item.id === Number(value.chapterId));
     const excerpt = typeof value.excerpt === "string" ? value.excerpt.trim() : "";
-    if (!chapter || !excerpt || !chapter.content.includes(excerpt)) return [];
-    return [{ chapterId: chapter.id, chapterTitle: chapter.title, excerpt }];
+    const evidence = chapter && versionEvidence(chapter, excerpt);
+    return evidence ? [evidence] : [];
   }).slice(0, 3);
 }
 
@@ -88,8 +90,7 @@ export function fallbackAnalysis(chapterList: SavedChapter[], previous?: StoryAn
 }
 
 function parseAgentAnalysis(raw: string, chapterList: SavedChapter[], previous?: StoryAnalysis): AgentPayload {
-  const json = raw.replace(/^```json\s*|^```|```$/gim, "").trim();
-  const parsed = JSON.parse(json) as Partial<AgentPayload>;
+  const parsed = parseAgentJson(raw) as Partial<AgentPayload>;
   const memories = parseMemories(parsed.memories, chapterList, previous);
   const checks = parseChecks(parsed.checks, chapterList);
   return {
@@ -101,6 +102,73 @@ function parseAgentAnalysis(raw: string, chapterList: SavedChapter[], previous?:
     memories,
     checks,
   };
+}
+
+function parseAgentJson(raw: string): unknown {
+  return JSON.parse(raw.replace(/^```json\s*|^```|```$/gim, "").trim());
+}
+
+const inboxKinds: InboxChangeKind[] = [
+  "fact-added", "state-changed", "foreshadowing-advanced", "foreshadowing-resolved", "conflict", "inference",
+];
+
+type RawInboxCandidate = {
+  kind?: InboxChangeKind;
+  memoryKind?: StoryMemoryKind;
+  subject?: string;
+  detail?: string;
+  before?: string;
+  after?: string;
+};
+
+export async function analyzeChapterChange(config: ModelConfig, current: SavedChapter, previous: SavedChapter | undefined, facts: StoryMemory[], openForeshadowing: string[], charter?: CreativeCharter): Promise<InboxCandidate[]> {
+  const response = await requestChatCompletion(config, {
+    temperature: 0.2,
+    maxTokens: 2400,
+    jsonResponse: true,
+    charter,
+    messages: [
+      { role: "system", content: "比较同一小说章节的前后两次保存，只报告本次正文变化。首次保存作为新增。返回 JSON {changes:[{kind,memoryKind,subject,detail,before,after}]}。kind: fact-added|state-changed|foreshadowing-advanced|foreshadowing-resolved|conflict|inference。memoryKind: character|relationship|setting|timeline|foreshadowing。subject 是稳定名称（若匹配已确认记忆或伏笔则沿用名称），detail 说明变化并写出最新状态。before 和 after 必须逐字摘自对应版本，缺失时留空；更新应尽可能给出两版原句。推断必须单列。只报告有原文依据的变化。" },
+      { role: "user", content: JSON.stringify({
+        previous: previous?.content ?? null,
+        current: current.content,
+        facts: facts.map(({ kind, title, detail }) => ({ kind, title, detail })),
+        openForeshadowing,
+      }) },
+    ],
+  });
+  const result = parseAgentJson(response) as { changes?: unknown } | null;
+  if (!Array.isArray(result?.changes)) throw new Error("Invalid chapter change response");
+  return result.changes.flatMap((entry): InboxCandidate[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const change = entry as RawInboxCandidate;
+    const { kind, memoryKind, subject, detail } = change;
+    if (!kind || !inboxKinds.includes(kind) || !memoryKind || !memoryKinds.includes(memoryKind) ||
+      typeof subject !== "string" || !subject.trim() || typeof detail !== "string" || !detail.trim()) return [];
+    const before = previous && typeof change.before === "string" ? versionEvidence(previous, change.before) : undefined;
+    const after = typeof change.after === "string" ? versionEvidence(current, change.after) : undefined;
+    if (!after && (!before || kind === "fact-added" || kind === "foreshadowing-resolved" || kind === "foreshadowing-advanced")) return [];
+    return [{ kind, memoryKind, subject: subject.trim(), detail: detail.trim(), before, after }];
+  });
+}
+
+export async function analyzeChapterImpact(config: ModelConfig, chapter: SavedChapter, trigger: ImpactTrigger) {
+  const response = await requestChatCompletion(config, {
+    temperature: 0.2,
+    maxTokens: 1000,
+    jsonResponse: true,
+    messages: [
+      { role: "system", content: "检查较早章节的一项修改是否影响这段已保存的后续正文。只报告依赖旧事实、可能冲突或需要作者复查的具体句段。返回 JSON {hits:[{excerpt,detail}]}。excerpt 必须逐字摘自后续正文，detail 说明触发变化如何影响该句；没有关联时返回空数组。" },
+      { role: "user", content: JSON.stringify({ trigger, chapter: chapter.content }) },
+    ],
+  });
+  const result = parseAgentJson(response) as { hits?: unknown } | null;
+  if (!Array.isArray(result?.hits)) throw new Error("Invalid chapter impact response");
+  return result.hits.flatMap((entry): { evidence: NonNullable<ReturnType<typeof versionEvidence>>; detail: string }[] => {
+    if (!entry || typeof entry.excerpt !== "string" || typeof entry.detail !== "string" || !entry.detail.trim()) return [];
+    const evidence = versionEvidence(chapter, entry.excerpt);
+    return evidence ? [{ evidence, detail: entry.detail.trim() }] : [];
+  });
 }
 
 export async function analyzeSavedChapters(config: ModelConfig, chapterList: SavedChapter[], previous?: StoryAnalysis, charter?: CreativeCharter): Promise<StoryAnalysis> {
