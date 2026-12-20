@@ -1,39 +1,55 @@
-# 墨舟 · 纯白单主题写作界面
+# 墨舟 · 纯白单主题一页式写作工作台
 
-本分支把设计师定稿的「纯白单主题」交互原型落进现有 React + Tauri 应用。默认入口是纯白写作界面，原有完整工作台（故事线、人物、工作组、资料库、模型设置、创作宪章、Skills、导入导出、码字统计、AI 续写等）可从左上作品浮层底部的「完整工作台」进入，仍共用同一套存储与后端能力。
+当前分支把设计师定稿的「纯白单主题」界面与精简后的一页式工作台能力落进现有 React + Tauri 应用。纯白是唯一主题：无调色按钮、主题菜单、主题快捷键或 `data-theme` 分支，旧 `inkstone-mac-palette` 值会被忽略并回落纯白。
 
-## 关键取舍
+## 入口与浮层
 
-- **纯白是唯一主题**：样式 token 集中在 `src/white.css` 的 `.white-app` 作用域，不再读取或写入 `inkstone-mac-palette` / 任何主题偏好；旧值（如 `mist`、`iris`）会被忽略且不报错。没有调色按钮、主题菜单、主题快捷键或 `data-theme` 分支。
-- **复用现有存储与原生能力**：作品与章节仍走 `inkstone.projects`、`inkstone.project.<id>.saved-chapters`、`saveSavedChapter`（Tauri 下写入 SQLite 与 Markdown 镜像）和版本历史键。新增键均以 `inkstone.project.<id>.` 开头，可被现有 SQLite 迁移/缓存机制一起持久化：
-  - `.white-drafts`：输入过程的实时草稿（关闭/重开后恢复未提交的编辑）。
-  - `.white-notes`：本章批注（作者手记，独立于变化确认）。
-  - `.writing-position`：复用连载交接的 `WritingPosition`，扩展可选 `selectionEnd` 以恢复选区；`cursorOffset`/`scrollTop` 与原数据结构兼容。
-  - `.serial-handoff`：复用 `feat: persist serial writing handoff state` 的 `SerialHandoffState`（保存报告、待确认变化、已确认事实等）。
-- **旧数据迁移**：全新安装或仅含旧默认示例作品且无稿件时，播种设计师原型的两部作品（最后一班电梯 / 天台借书处）与第 4 章落笔点；已有真实旧作品/稿件（含早期 `inkstone.saved-chapters`）会原样保留，不会被示例覆盖。
+- **写作主路径**：居中 704px 正文列、滚动收拢标题、全角两格缩进、钴蓝光标、底部章节圆点导航与章末预览、返回写作位置、全文搜索、选区/本章批注、专注模式、续写前情、本章变化待确认。
+- **左上作品面板**：作品切换、新建作品、行内「…」导出 Markdown、导入作品（点击/ drag drop / 示例稿件）。导入成功不自动打开新作品，展示成功态与「打开作品 / 继续导入」。
+- **左下「更多」菜单**：⌘/ 开关，↑/↓/Home/End/Tab 循环，Esc/点外关闭并归还焦点；包含 导出 Markdown（⌘⇧X）、导入作品（⌘⇧O）、版本历史（⌘⇧H）、码字会话（⌘⇧T）、人物（⌘⇧C）、故事线（⌘⇧L）、设置（⌘,）。
+- **导出浮层（500px）**：范围/标题/作者手记/实时预览/字符行数/复制/下载。
+- **版本历史（720px 两栏）**：章节切换、版本列表、预览、恢复确认、恢复前自动备份 1 条、内联与底部轻提示撤销、手动保存快照去重。
+- **码字会话（540px）**：实时计时、本次净增、今日字数、7 天柱状（今日唯一强调色）、会话记录与结束记录。
+- **人物 / 故事线抽屉（420px）**：人物搜索/筛选/编辑/新建/跳首次登场；故事线三态菜单、节点跳章、新增故事线；不包含画布或树形侧栏。
+- **设置（560px）**：全局模型设置 + 三个作品级写作开关，无主题/外观区。
+- 所有模态浮层使用原生 `<dialog>`（showModal 焦点圈定、Esc、遮罩），同一时刻只开一个浮层；进入专注关闭全部新浮层并隐藏新入口。
 
 ## P0 状态逻辑
 
-### 1. 底部章节导航不遮挡正文
+### 底部导航不遮挡正文
 
-- `.manuscript` 底部留白 `142px`（短屏 `115px`），大于导航高度（约 `61px`）+ 底部间距（`26px`/`18px`），滚动到底时最后一行完整位于导航上方，可点击与选择。
-- 自动收起：编辑器聚焦时，用与正文同字体的镜像测量光标位置；当光标/输入点进入底部区域（`caretY > viewport.bottom - 210`）时，导航 `data-collapsed="true"`，根节点加 `.deck-auto-hidden`，淡出且 `pointer-events: none`。
-- 指针进入导航区域（底部感应带）或键盘聚焦导航内任一控件时，强制恢复显示（`deckHovered || deckFocused`）；光标离开底部后自动恢复。状态可在 DOM 上直接检查：`.deck[data-collapsed]`、`.white-app.deck-auto-hidden`。
+- 正文列底部留白 142px（短屏 115px），大于导航高度与间距，滚动到底时最后一行完整可见并可选择。
+- 编辑器聚焦且光标进入底部区域（`caretY > viewport.bottom - 210`）时导航 `data-collapsed="true"`、根节点 `.deck-auto-hidden`、左「更多」同步 `is-quiet`；指针进入导航/更多感应区或键盘聚焦任一控件时恢复；光标离开底部恢复。
 
-### 2. 续写前状态
+### 续写前状态
 
-- 重开作品时从 `.writing-position` 恢复上次章节、光标/选区偏移与滚动位置；通过 `restoreWritingPosition` / 兼容旧字段读取。
-- 光标在章首（offset 0）或空白章（且不是第一章）时，才在左侧按需展开「续写前」面板；光标离开章首、切换章节、进入专注、打开其它浮层或保存后出现变化面板时自动退出/隐藏，可手动收起。
-- 面板数据来自 `readWritingHandoff`（复用连载交接的上一章结尾摘录、已确认事实、待回收伏笔与本章目标）；不足 3 条时用前文章节末尾摘录补足，最多 3 条，均可点击跳到对应章节并选中原文。
+- 重开作品从 `.writing-position` 恢复章节、光标/选区偏移与滚动位置（`selectionEnd` 可选，兼容旧字段）。
+- 光标在章首或空白章且非第一章时按需展开前情面板（可手动 ⌘⇧I 开关，可在设置关闭自动展开）；内容来自 `readWritingHandoff` 的上一章结尾、已确认事实、待回收伏笔，并以之前章节末尾摘录补足最多 3 条可跳转前情。光标离开章首、切章、打开其它浮层或专注默认收起。
 
-### 3. 本章变化待确认
+### 本章变化待确认
 
-- 保存（`⌘S` 或点击保存状态）调用 `recordChapterSave` 生成保存差异报告，再调用 `analyzeSaveReport`：
-  - 已配置模型：使用 `analyzeChapterChange` 真实模型提取；
-  - 未配置模型：使用 `extractLocalChangeCandidates`，从真实保存差异做确定性本地示例提取（不伪造 AI 调用，面板会明确标注「本地确定性示例提取」）；
-  - `analyzeSaveReport` 第 6 个参数可注入自定义 `ChapterChangeExtractor`，便于后续接入其它提取服务或测试。
-- 每条变化可回到原文、确认或忽略；状态为 `pending / confirmed / ignored` 并显示计数。批注与变化确认使用不同数据模型和入口。
-- 仅 `resolveInboxChange(..., { type: "confirm" })` 会写入 `state.facts`（已确认故事记忆），忽略/待确认不会写入。所有 AI 续写/写作搭档/故事分析最终经 `services/piAgent.ts → buildLayeredMemory → confirmedStoryFacts(projectId)` 读取这份已确认上下文，因此只有已确认变化进入下一章 AI 上下文。
+- 保存（⌘S/点击保存状态）或自动保存（默认开）生成保存差异报告并调用 `analyzeSaveReport`：配置模型时走真实 `analyzeChapterChange`，未配置时走 `extractLocalChangeCandidates` 本地确定性差异示例（明确标注非 AI 调用）；提取器可通过第 6 个参数注入。
+- 每条变化可回到原文、确认或忽略，展示待确认/已确认/已忽略计数；仅确认写入 `state.facts`，经 `buildLayeredMemory → confirmedStoryFacts` 进入下一章 AI 上下文，忽略/待确认不进入。
+- 批注是作者手记，存储在 `.white-notes`，与变化确认数据模型分离。
+
+## 写作设置
+
+- `.settings` 三开关：自动保存（关闭后停笔不自动保存/不触发变化提取，仍可 ⌘S 手动保存）、专注时隐藏浮层（关闭后专注保留前情/变化浮层，但新浮层仍收起）、进入章首自动显示前情。
+
+## 模型与密钥
+
+- 全局配置 `inkstone.model-config`（apiKey 恒为空）；API Key 桌面端入 macOS 钥匙串（服务 `com.inkstone.studio.api-key`、账户 `model-config`），浏览器预览仅内存桩；旧明文 Key 首次启动迁移并清除。
+- 测试连接真实请求 GET `/models`（Tauri 经 Rust curl，浏览器经 fetch），校验服务地址/API Key/模型名并展示成功或 HTTP/网络失败。
+
+## 导入导出与版本默认
+
+- 导入：`.txt/.md/.doc/.docx` ≤ 20 MB；章节切分 Markdown `#`/`##` → 「第X章」行 → 约 900 字段落聚合；`.docx` 真实 zip+XML（Rust + 浏览器回退）；不自动打开导入作品；每章生成 1 条「导入时的文本」版本快照。
+- 导出默认包含标题与章节名、默认不附作者手记；支持复制回退与下载 `.md`。
+- 版本：恢复产生 1 条「恢复前自动备份」，可撤销并移除备份；手动保存仅正文变化时追加且不重复。
+
+## 作者手改优先
+
+- 人物/故事线记录作者修改后带 `authorEdited` 与 `authorFields`；Agent 抽取只补空字段/新增，不覆盖作者手改，冲突写入可见冲突提示并保留作者版本。合并纯函数及单元测试见 `scripts/verify-merge.cjs`。
 
 ## 验证
 
@@ -42,4 +58,4 @@ npm run verify:white
 # 等价于 npm run build && node scripts/verify-white.cjs
 ```
 
-脚本使用本机 Google Chrome headless + DevTools Protocol（无额外 npm 依赖），启动 `vite preview` 与本地 OpenAI 兼容模型桩，在 1440×900 @2x、zh-CN、`prefers-reduced-motion: reduce`、独立 `user-data-dir` 下覆盖：纯白 token 与无主题残留、旧主题键回落、搜索、输入法组合期、批注、章节导航预览、专注、标题收拢、底部导航不遮挡与自动收起/悬停/聚焦恢复、续写位置恢复、续写前情面板、变化确认、模型/本地提取入口、已确认变化进入 AI 上下文、作品切换、重开持久化与旧数据兼容。
+`scripts/verify-white.cjs` 使用本机 Chrome headless + CDP（无额外 npm 依赖），并调用 `scripts/verify-merge.cjs` 与 `scripts/verify-import.cjs`；覆盖原写作主路径回归、新入口、浮层互斥/焦点/专注、导出、版本、会话、人物/故事线、设置与真实 HTTP 探活、导入（示例/txt/md/docx/错误）、窄屏布局与重开持久化。Rust 侧 `cargo test` 覆盖 docx 解析、钥匙串常量/错误识别与探活参数校验。

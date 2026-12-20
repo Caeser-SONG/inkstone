@@ -72,6 +72,7 @@ function getJson(url) {
 
 // A tiny OpenAI-compatible SSE stub used to verify that only confirmed changes reach the AI prompt.
 const modelRequests = [];
+const probeRequests = [];
 function startModelStub() {
   const server = http.createServer((req, res) => {
     const headers = {
@@ -85,6 +86,12 @@ function startModelStub() {
       return;
     }
     if (req.url.endsWith("/models")) {
+      probeRequests.push({ url: req.url, headers: req.headers });
+      if (req.url.includes("/fail")) {
+        res.writeHead(401, { ...headers, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "invalid api key" } }));
+        return;
+      }
       res.writeHead(200, { ...headers, "Content-Type": "application/json" });
       res.end(JSON.stringify({ data: [{ id: "white-test-model" }] }));
       return;
@@ -266,7 +273,7 @@ class Cdp {
 }
 
 function scanSource() {
-  const forbidden = /data-theme|inkstone-mac-palette|palette|试色|柔灰|鸢尾紫|theme-row|swatches/g;
+  const forbidden = /data-theme|inkstone-mac-palette|palette|试色|柔灰|鸢尾紫|theme-row|swatches|完整工作台|工作组|关系图|网络搜索|章节树|LegacyApp|CreativeWorkshop|RelationshipGraph|web_search|webSearch|WorkspaceView|LibraryView/g;
   const hits = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -286,8 +293,32 @@ function scanSource() {
 }
 
 async function main() {
+  const { execFileSync } = require("node:child_process");
+  try {
+    const mergeOut = execFileSync(process.execPath, [path.join(__dirname, "verify-merge.cjs")], { encoding: "utf8" });
+    check("作者手改优先合并逻辑单元测试（scripts/verify-merge.cjs）", /11\/11 merge checks passed/.test(mergeOut), mergeOut.trim().split("\n").slice(-1)[0]);
+  } catch (error) {
+    check("作者手改优先合并逻辑单元测试（scripts/verify-merge.cjs）", false, String(error.stdout || error.message).slice(-200));
+  }
+  try {
+    const importOut = execFileSync(process.execPath, [path.join(__dirname, "verify-import.cjs")], { encoding: "utf8" });
+    check("导入切分规则单元测试（scripts/verify-import.cjs）", /7\/7 import checks passed/.test(importOut), importOut.trim().split("\n").slice(-1)[0]);
+  } catch (error) {
+    check("导入切分规则单元测试（scripts/verify-import.cjs）", false, String(error.stdout || error.message).slice(-200));
+  }
   const sourceHits = scanSource();
   check("源码静态扫描无调色/多主题残留", sourceHits.length === 0, sourceHits.join(" | "));
+  const distDir = path.join(ROOT, "dist", "assets");
+  const distForbidden = /完整工作台|工作组|关系图|网络搜索|章节树|LegacyApp|CreativeWorkshop|RelationshipGraph|WorkspaceView|LibraryView|data-theme|inkstone-mac-palette/g;
+  const distHits = [];
+  if (fs.existsSync(distDir)) {
+    for (const file of fs.readdirSync(distDir)) {
+      const text = fs.readFileSync(path.join(distDir, file), "utf8");
+      const found = text.match(distForbidden);
+      if (found) distHits.push(`${file}: ${Array.from(new Set(found)).join(",")}`);
+    }
+  }
+  check("构建产物静态扫描无砍掉项/主题残留文案", distHits.length === 0, distHits.join(" | "));
   if (!fs.existsSync(path.join(ROOT, "dist", "index.html"))) {
     throw new Error("缺少 dist/index.html，请先运行 npm run build");
   }
@@ -386,6 +417,39 @@ async function main() {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       })()`);
       await wait(120);
+    };
+
+    const setSelectValue = async (selector, value) => {
+      await ev(`(() => {
+        const select = document.querySelector(${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await wait(100);
+    };
+    const setCheckbox = async (selector, checked) => {
+      await ev(`(() => {
+        const input = document.querySelector(${JSON.stringify(selector)});
+        if (input.checked !== ${checked}) input.click();
+      })()`);
+      await wait(100);
+    };
+    const clickSelector = async (selector) => {
+      await ev(`document.querySelector(${JSON.stringify(selector)}).click()`);
+      await wait(120);
+    };
+    const dropFile = async (name, content, type = "text/plain") => {
+      await ev(`(() => {
+        const box = document.querySelector("#import-box");
+        const bytes = typeof ${JSON.stringify(content)} === "string"
+          ? new TextEncoder().encode(${JSON.stringify(content)})
+          : new Uint8Array(${JSON.stringify(Array.from(content))});
+        const file = new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        box.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      })()`);
     };
 
     // ------------------------------------------------------------------
@@ -983,7 +1047,7 @@ async function main() {
       rows: Array.from(document.querySelectorAll(".panel-dialog .work-result")).map((b) => b.innerText.replace(/\\n/g, " | ")),
       footer: document.querySelector(".panel-footer")?.innerText,
     }))()`);
-    check("作品切换浮层列出两部作品及各自章节进度", worksPanel.title === "切换作品" && worksPanel.rows.length === 2 && worksPanel.rows[0].includes("最后一班电梯") && worksPanel.rows[1].includes("天台借书处") && worksPanel.footer.includes("完整工作台"), JSON.stringify(worksPanel.rows));
+    check("作品面板列出两部作品及各自章节进度，且无「完整工作台」跳转", worksPanel.title === "作品" && worksPanel.rows.length === 2 && worksPanel.rows[0].includes("最后一班电梯") && worksPanel.rows[1].includes("天台借书处"), JSON.stringify(worksPanel.rows));
     await ev(`document.querySelectorAll(".panel-dialog .work-result")[1].click()`);
     await wait(400);
     const work2 = await ev(`(() => ({ work: document.querySelector("#work-name").textContent, chapter: document.querySelector("#chapter-name").textContent, count: document.querySelector("#chapter-count").textContent, location: document.querySelector("#location").textContent, returnBtn: Boolean(document.querySelector(".return")), writer: document.querySelector("#writer").value.slice(0, 20) }))()`);
@@ -1061,16 +1125,1025 @@ async function main() {
     await wait(80);
     const ring = await ev(`(() => { const s = getComputedStyle(document.querySelector('[data-action="search"]')); return { shadow: s.boxShadow, ring: getComputedStyle(document.querySelector(".white-app")).getPropertyValue("--ring").trim() }; })()`);
     check("焦点可见 2px 焦点环 token 生效", ring.ring === "0 0 0 2px #62626b" && ring.shadow.includes("2px"), JSON.stringify(ring));
-    // Legacy workspace accessible
     await ev(`document.querySelector(".work").click()`);
-    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works for legacy");
-    await ev(`Array.from(document.querySelectorAll(".panel-footer .link-action"))[0].click()`);
-    await waitFor(`Boolean(document.querySelector(".legacy-overlay .app-shell"))`, 6000, "legacy workspace");
-    const legacy = await ev(`(() => ({ topbar: Boolean(document.querySelector(".legacy-overlay .topbar")), settings: Boolean(document.querySelector(".legacy-overlay .topbar-actions")), exit: Boolean(document.querySelector(".legacy-exit")) }))()`);
-    check("现有完整工作台（设置/续写/故事线等后端入口）仍可从作品面板进入", legacy.topbar && legacy.settings && legacy.exit, JSON.stringify(legacy));
-    await ev(`document.querySelector(".legacy-exit").click()`);
-    await waitFor(`!document.querySelector(".legacy-overlay")`, 4000, "legacy closed");
-    await waitFor(`Boolean(document.querySelector("#writer"))`, 4000, "white restored");
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works close check");
+    const worksPanelNow = await ev(`(() => ({ title: document.querySelector(".panel-dialog h2").textContent, hasLegacy: document.body.innerText.includes("完整工作台"), rows: document.querySelectorAll(".panel-dialog .work-result").length }))()`);
+    check("作品面板列出两部作品及各自章节进度", worksPanelNow.title === "作品" && worksPanelNow.rows === 2 && !worksPanelNow.hasLegacy, JSON.stringify(worksPanelNow));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+
+    // ------------------------------------------------------------------
+    // 18. One-page workbench: More menu, shortcuts, settings, real probe, mutex/focus
+    // ------------------------------------------------------------------
+    await ev(`document.querySelector("#writer").focus()`);
+    await cdp.combo(true, false, false, "/", "Slash", 191);
+    await waitFor(`Boolean(document.querySelector("#more-menu") && !document.querySelector("#more-menu").hidden)`, 3000, "more menu open");
+    await wait(80);
+    const moreMenuInfo = await ev(`(() => ({
+      expanded: document.querySelector("#more-btn").getAttribute("aria-expanded"),
+      groups: Array.from(document.querySelectorAll("#more-menu .menu-group-label")).map((el) => el.textContent),
+      items: Array.from(document.querySelectorAll("#more-menu .menu-item")).map((el) => el.innerText.replace(/\\n/g, " | ")),
+      focused: document.activeElement?.classList.contains("menu-item"),
+    }))()`);
+    check("⌘/ 打开「更多」菜单：三组七项与快捷键提示齐全", moreMenuInfo.expanded === "true" && moreMenuInfo.groups.join(",") === "作品,工作台,设置" && moreMenuInfo.items.length === 7 && moreMenuInfo.items[0].includes("导出 Markdown…") && moreMenuInfo.items[0].includes("⌘⇧X") && moreMenuInfo.items[6].includes("设置…") && moreMenuInfo.items[6].includes("⌘,") && moreMenuInfo.focused, JSON.stringify(moreMenuInfo));
+    await cdp.key("ArrowDown", "ArrowDown", 0, 40);
+    const secondItemFocused = await ev(`document.activeElement?.dataset?.ux === "menu-import"`);
+    await cdp.key("End", "End", 0, 35);
+    const lastItemFocused = await ev(`document.activeElement?.dataset?.ux === "menu-settings"`);
+    await cdp.key("Home", "Home", 0, 36);
+    const firstItemFocused = await ev(`document.activeElement?.dataset?.ux === "menu-export"`);
+    await cdp.key("Tab", "Tab", 0, 9);
+    const tabCycled = await ev(`document.activeElement?.dataset?.ux === "menu-import"`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    const menuClosedFocus = await ev(`document.querySelector("#more-menu").hidden && document.activeElement?.id === "more-btn"`);
+    check("更多菜单 ↑/↓/Home/End/Tab 循环，Esc 关闭并归还焦点", secondItemFocused && lastItemFocused && firstItemFocused && tabCycled && menuClosedFocus, JSON.stringify({ secondItemFocused, lastItemFocused, firstItemFocused, tabCycled, menuClosedFocus }));
+    // click outside closes more menu
+    await ev(`document.querySelector("#more-btn").click()`);
+    await waitFor(`!document.querySelector("#more-menu").hidden`, 2000, "more open click");
+    await cdp.clickAt(700, 300);
+    await wait(150);
+    check("点击外部关闭更多菜单", await ev(`document.querySelector("#more-menu").hidden && document.querySelector("#more-btn").getAttribute("aria-expanded") === "false"`));
+    // quiet deck / more fade & focus wake
+    await ev(`(() => {
+      const v = document.querySelector("#viewport");
+      const e = document.querySelector("#writer");
+      v.scrollTop = v.scrollHeight;
+      e.focus();
+      const max = e.value.length;
+      e.setSelectionRange(max, max);
+      e.dispatchEvent(new Event("select", { bubbles: true }));
+      document.dispatchEvent(new Event("selectionchange"));
+      v.dispatchEvent(new Event("scroll"));
+    })()`);
+    await wait(250);
+    const quietState = await ev(`(() => ({ moreQuiet: document.querySelector(".more-wrap").classList.contains("is-quiet"), deckCollapsed: document.querySelector("#deck").dataset.collapsed, auto: document.querySelector(".white-app").classList.contains("deck-auto-hidden") }))()`);
+    await ev(`document.querySelector("#more-btn").focus()`);
+    await wait(200);
+    const wakeState = await ev(`(() => ({ moreQuiet: document.querySelector(".more-wrap").classList.contains("is-quiet"), deckCollapsed: document.querySelector("#deck").dataset.collapsed, focused: document.activeElement?.id === "more-btn" }))()`);
+    check("「更多」随底栏淡出，键盘聚焦「更多」即唤回底栏与按钮", quietState.moreQuiet && quietState.deckCollapsed === "true" && quietState.auto && !wakeState.moreQuiet && wakeState.deckCollapsed === "false" && wakeState.focused, JSON.stringify({ quietState, wakeState }));
+    await ev(`document.querySelector("#viewport").scrollTop = 0;`);
+    await selectEditor(10, 10);
+    await wait(120);
+
+    // Settings modal via ⌘,
+    await cdp.combo(true, false, false, ",", "Comma", 188);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings open");
+    await wait(150);
+    const settingsInfo = await ev(`(() => {
+      const modal = document.querySelector("dialog.modal.mode-settings");
+      const stored = JSON.parse(localStorage.getItem("inkstone.model-config") || "{}");
+      return {
+        title: modal.querySelector("#modal-title")?.textContent,
+        initialFocus: document.activeElement?.id === "model-provider",
+        providerOptions: Array.from(modal.querySelectorAll("#model-provider option")).map((o) => [o.value, o.textContent]),
+        provider: modal.querySelector("#model-provider").value,
+        model: modal.querySelector("#model-name").value,
+        baseUrl: modal.querySelector("#model-url").value,
+        keyType: modal.querySelector("#model-key").type,
+        keyValue: modal.querySelector("#model-key").value,
+        keyPlaceholder: modal.querySelector("#model-key").placeholder,
+        hasThemeSection: /主题|外观|配色|调色/.test(modal.innerText),
+        storedKey: stored.apiKey,
+        storedRawHasLegacyKey: (localStorage.getItem("inkstone.model-config") || "").includes("test-key"),
+        switches: Array.from(modal.querySelectorAll('[role="switch"]')).map((el) => ({ label: el.getAttribute("aria-label"), checked: el.getAttribute("aria-checked") })),
+      };
+    })()`);
+    check("设置浮层：全局模型配置字段、无主题/外观区、无明文 Key", settingsInfo.title === "设置" && settingsInfo.initialFocus && settingsInfo.providerOptions.length === 4 && settingsInfo.providerOptions[0][1] === "OpenAI 兼容" && settingsInfo.provider === "openai-compatible" && settingsInfo.model === "white-test-model" && !settingsInfo.hasThemeSection && !settingsInfo.storedKey && !settingsInfo.storedRawHasLegacyKey, JSON.stringify(settingsInfo));
+    check("设置浮层 API Key 掩码与钥匙串状态提示", settingsInfo.keyType === "password" && settingsInfo.keyValue === "" && settingsInfo.keyPlaceholder.includes("系统钥匙串") && settingsInfo.switches.length === 3 && settingsInfo.switches.every((item) => item.checked === "true"), JSON.stringify(settingsInfo.switches));
+    // show/hide key toggle
+    await setInputValue("#model-key", "sk-ui-secret");
+    await ev(`document.querySelector('[data-ux="key-toggle"]').click()`);
+    await wait(80);
+    const keyShown = await ev(`(() => { const b = document.querySelector('[data-ux="key-toggle"]'); const i = document.querySelector("#model-key"); return { type: i.type, pressed: b.getAttribute("aria-pressed"), label: b.getAttribute("aria-label"), text: b.textContent.trim(), value: i.value }; })()`);
+    await ev(`document.querySelector('[data-ux="key-toggle"]').click()`);
+    await wait(80);
+    const keyHidden = await ev(`(() => { const b = document.querySelector('[data-ux="key-toggle"]'); const i = document.querySelector("#model-key"); return { type: i.type, pressed: b.getAttribute("aria-pressed"), label: b.getAttribute("aria-label") }; })()`);
+    check("API Key 显示/隐藏切换同步 type、aria-pressed 与 aria-label", keyShown.type === "text" && keyShown.pressed === "true" && keyShown.label === "隐藏 API Key" && keyShown.value === "sk-ui-secret" && keyHidden.type === "password" && keyHidden.pressed === "false" && keyHidden.label === "显示 API Key", JSON.stringify({ keyShown, keyHidden }));
+    // missing fields test
+    await setInputValue("#model-url", "");
+    const probeCountBefore = probeRequests.length;
+    await ev(`document.querySelector("#model-test-btn").click()`);
+    await waitFor(`document.querySelector("#model-test-result")?.textContent.includes("请先填写")`, 3000, "missing fields test");
+    check("真实测试连接：缺字段立即提示，不发起请求", probeRequests.length === probeCountBefore && await ev(`document.querySelector("#model-test-result").classList.contains("fail")`));
+    // real probe success
+    await setInputValue("#model-url", "http://127.0.0.1:4199/test-model");
+    await setInputValue("#model-name", "white-test-model");
+    probeRequests.length = 0;
+    await ev(`document.querySelector("#model-test-btn").click()`);
+    await waitFor(`document.querySelector("#model-test-result")?.textContent.includes("连接成功")`, 5000, "probe success");
+    const successProbe = probeRequests[0];
+    check("真实测试连接成功：发起 GET /models 并携带认证头", successProbe && successProbe.url === "/test-model/models" && String(successProbe.headers.authorization || "").includes("Bearer sk-ui-secret") && (await ev(`document.querySelector("#model-test-result").classList.contains("ok")`)), JSON.stringify(probeRequests));
+    // real probe failure
+    await setInputValue("#model-url", "http://127.0.0.1:4199/fail");
+    probeRequests.length = 0;
+    await ev(`document.querySelector("#model-test-btn").click()`);
+    await waitFor(`document.querySelector("#model-test-result")?.textContent.includes("连接失败")`, 5000, "probe failure");
+    check("真实测试连接失败：非 2xx 展示可读 HTTP 错误", probeRequests.length === 1 && (await ev(`document.querySelector("#model-test-result").textContent.includes("HTTP 401")`)) && (await ev(`document.querySelector("#model-test-result").classList.contains("fail")`)), await ev(`document.querySelector("#model-test-result").textContent`));
+    // save model config & keychain presentation
+    await setInputValue("#model-url", "http://127.0.0.1:4199/test-model");
+    await setInputValue("#model-key", "sk-ui-secret-2");
+    await clickSelector('#model-save-btn');
+    await waitFor(`document.querySelector("#settings-feedback")?.textContent.includes("模型设置已保存到本机")`, 3000, "model saved");
+    const savedModelState = await ev(`(() => {
+      const raw = localStorage.getItem("inkstone.model-config") || "";
+      const stored = JSON.parse(raw || "{}");
+      return { apiKey: stored.apiKey, provider: stored.provider, model: stored.model, baseUrl: stored.baseUrl, rawHasSecret: raw.includes("sk-ui-secret"), keyValue: document.querySelector("#model-key").value, placeholder: document.querySelector("#model-key").placeholder };
+    })()`);
+    check("保存模型设置：全局 inkstone.model-config 不落 API Key，密钥保存到钥匙串/内存桩", savedModelState.apiKey === "" && savedModelState.provider === "openai-compatible" && savedModelState.model === "white-test-model" && savedModelState.baseUrl === "http://127.0.0.1:4199/test-model" && !savedModelState.rawHasSecret && savedModelState.keyValue === "" && savedModelState.placeholder.includes("已保存在系统钥匙串"), JSON.stringify(savedModelState));
+    // writing switches
+    await ev(`document.querySelector('[data-setting="autoSave"]').click()`);
+    await wait(120);
+    const autoSaveOff = await ev(`(() => ({ checked: document.querySelector('[data-setting="autoSave"]').getAttribute("aria-checked"), stored: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.settings") || "{}"), feedback: document.querySelector("#settings-feedback")?.textContent }))()`);
+    await ev(`document.querySelector('[data-setting="autoRecap"]').click()`);
+    await ev(`document.querySelector('[data-setting="focusHideOverlays"]').click()`);
+    await wait(120);
+    const allOffState = await ev(`(() => ({ stored: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.settings") || "{}"), feedback: document.querySelector("#settings-feedback")?.textContent }))()`);
+    check("写作三开关即时生效并持久化（role=switch + 内联反馈）", autoSaveOff.checked === "false" && autoSaveOff.stored.autoSave === false && autoSaveOff.feedback.includes("已关闭「自动保存」") && allOffState.stored.autoRecap === false && allOffState.stored.focusHideOverlays === false && allOffState.feedback.includes("已关闭「专注时隐藏浮层」"), JSON.stringify({ autoSaveOff, allOffState }));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(250);
+    check("Esc 关闭设置并归还焦点到「更多」按钮", await ev(`!document.querySelector("dialog.modal.mode-settings[open]") && document.activeElement?.id === "more-btn"`));
+
+    // auto-save off: idle typing does not persist/trigger extraction; manual ⌘S does
+    const savedBeforeIdle = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return list.find((c) => c.id === 4)?.content || ""; })()`);
+    const reportsBeforeIdle = await ev(`(JSON.parse(localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || "{}").reports || []).length`);
+    const idleDraft = savedBeforeIdle + "\n\n　　自动保存关闭测试段落。";
+    await setEditorValue(idleDraft, idleDraft.length, idleDraft.length);
+    await wait(1500);
+    const idleState = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return { saved: list.find((c) => c.id === 4)?.content || "", reports: (JSON.parse(localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || "{}").reports || []).length, panel: Boolean(document.querySelector(".change-panel")) }; })()`);
+    check("关闭自动保存后停笔 1 秒不再自动保存/触发变化提取", idleState.saved === savedBeforeIdle && idleState.reports === reportsBeforeIdle && !idleState.panel, JSON.stringify({ savedChanged: idleState.saved !== savedBeforeIdle, reportsDelta: idleState.reports - reportsBeforeIdle }));
+    await cdp.combo(true, false, false, "s", "KeyS", 83);
+    await waitFor(`Boolean(document.querySelector(".change-panel"))`, 4000, "manual save after autosave off");
+    const manualSaved = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return (list.find((c) => c.id === 4)?.content || "").includes("自动保存关闭测试段落"); })()`);
+    check("自动保存关闭时 ⌘S 仍可手动保存并触发变化提取", manualSaved && (await ev(`Boolean(document.querySelector(".change-panel"))`)));
+    await ev(`document.querySelector(".change-panel .close-btn").click()`);
+    await wait(100);
+
+    // autoRecap off + focusHideOverlays off behavior
+    await ev(`document.querySelectorAll(".segment")[4].click()`);
+    await wait(350);
+    await selectEditor(0, 0);
+    await wait(250);
+    check("关闭「进入章首自动显示前情」后章首不自动展开前情", await ev(`!document.querySelector(".handoff-panel")`));
+    await cdp.combo(true, false, true, "i", "KeyI", 73);
+    await wait(200);
+    check("⌘⇧I 可手动打开/收起前情卡", await ev(`Boolean(document.querySelector(".handoff-panel"))`));
+    await cdp.combo(true, false, true, "e", "KeyE", 69);
+    await wait(250);
+    const keepFocus = await ev(`(() => ({ focus: document.querySelector(".white-app").classList.contains("focus"), keep: document.querySelector(".white-app").classList.contains("keep-overlays"), handoffVisible: Boolean(document.querySelector(".handoff-panel")) && getComputedStyle(document.querySelector(".handoff-panel")).display !== "none", moreDisplay: getComputedStyle(document.querySelector(".more-wrap")).display }))()`);
+    check("关闭「专注时隐藏浮层」后专注保留前情浮层，同时隐藏更多与外围控件", keepFocus.focus && keepFocus.keep && keepFocus.handoffVisible && keepFocus.moreDisplay === "none", JSON.stringify(keepFocus));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    await cdp.combo(true, false, true, "i", "KeyI", 73);
+    await wait(120);
+    check("专注退出后前情可正常收起", await ev(`!document.querySelector(".handoff-panel")`));
+
+    // restore all three settings to default on and verify persistence
+    await cdp.combo(true, false, false, ",", "Comma", 188);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings reopen");
+    for (const key of ["autoSave", "autoRecap", "focusHideOverlays"]) {
+      if ((await ev(`document.querySelector('[data-setting="${key}"]').getAttribute("aria-checked")`)) === "false") {
+        await ev(`document.querySelector('[data-setting="${key}"]').click()`);
+        await wait(80);
+      }
+    }
+    const settingsOn = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.settings") || "{}")`);
+    check("三个写作开关可恢复开启并持久化", settingsOn.autoSave === true && settingsOn.autoRecap === true && settingsOn.focusHideOverlays === true, JSON.stringify(settingsOn));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+
+    // auto-save on: idle typing saves and triggers change extraction without opening panel
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+    await selectEditor(10, 10);
+    const savedBeforeAuto = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return list.find((c) => c.id === 4)?.content || ""; })()`);
+    const reportsBeforeAuto = await ev(`(JSON.parse(localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || "{}").reports || []).length`);
+    const autoDraft = savedBeforeAuto + "\n\n　　自动保存开启测试段落。";
+    await setEditorValue(autoDraft, autoDraft.length, autoDraft.length);
+    await wait(1650);
+    const autoOnState = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return { saved: list.find((c) => c.id === 4)?.content || "", reports: (JSON.parse(localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || "{}").reports || []).length, panel: Boolean(document.querySelector(".change-panel")) }; })()`);
+    check("自动保存开启：停笔约 1 秒自动保存并触发变化提取（不强制弹出面板）", autoOnState.saved.includes("自动保存开启测试段落") && autoOnState.reports > reportsBeforeAuto && !autoOnState.panel, JSON.stringify({ savedChanged: autoOnState.saved !== savedBeforeAuto, reportsDelta: autoOnState.reports - reportsBeforeAuto, panel: autoOnState.panel }));
+
+    // mouse: More menu item opens settings, Esc returns focus to More button
+    await ev(`document.querySelector("#more-btn").click()`);
+    await waitFor(`!document.querySelector("#more-menu")?.hidden`, 2000, "more via mouse");
+    await clickSelector('#more-menu [data-ux="menu-settings"]');
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings via mouse menu");
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(220);
+    check("鼠标点击更多菜单项可进入对应浮层，关闭后焦点回「更多」", await ev(`!document.querySelector("dialog.modal.mode-settings[open]") && document.activeElement?.id === "more-btn"`));
+
+    // mutual exclusion & focus mode hides everything new
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "characters open");
+    await cdp.combo(true, false, false, "f", "KeyF", 70);
+    await waitFor(`Boolean(document.querySelector(".search-dialog"))`, 3000, "search over drawer");
+    const mutex1 = await ev(`(() => ({ drawer: Boolean(document.querySelector("dialog.drawer[open]")), search: Boolean(document.querySelector(".search-dialog")) }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "storylines open");
+    await cdp.combo(true, false, false, "/", "Slash", 191);
+    await waitFor(`!document.querySelector("#more-menu")?.hidden`, 3000, "more over drawer");
+    const mutex2 = await ev(`(() => ({ drawer: Boolean(document.querySelector("dialog.drawer[open]")), menu: !document.querySelector("#more-menu").hidden }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    await cdp.combo(true, false, false, ",", "Comma", 188);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings for focus");
+    await cdp.combo(true, false, true, "e", "KeyE", 69);
+    await wait(250);
+    const focusHidesNew = await ev(`(() => ({ focus: document.querySelector(".white-app").classList.contains("focus"), modal: Boolean(document.querySelector("dialog.modal[open]")), more: Boolean(document.querySelector(".more-wrap")) && getComputedStyle(document.querySelector(".more-wrap")).display === "none", deck: getComputedStyle(document.querySelector("#deck")).display === "none" }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    check("同一时刻只开一个浮层；专注态收起新浮层并隐藏更多/底栏", !mutex1.drawer && mutex1.search && !mutex2.drawer && mutex2.menu && focusHidesNew.focus && !focusHidesNew.modal && focusHidesNew.more && focusHidesNew.deck, JSON.stringify({ mutex1, mutex2, focusHidesNew }));
+
+    // return to chapter 4 for subsequent feature tests
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+
+    // ------------------------------------------------------------------
+    // 19. Export Markdown modal (defaults, notes, copy, download)
+    // ------------------------------------------------------------------
+    await selectEditor(20, 30);
+    await wait(120);
+    await clickSelector("#selection");
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-newnote"))`, 3000, "newnote for export");
+    await setInputValue("#new-note", "导出用作者手记。");
+    await clickSelector(".panel-dialog .primary");
+    await wait(150);
+    await cdp.combo(true, false, true, "x", "KeyX", 88);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-export[open]"))`, 3000, "export open");
+    await wait(100);
+    const exportDefaults = await ev(`(() => {
+      const modal = document.querySelector("dialog.modal.mode-export");
+      const scopeButtons = Array.from(modal.querySelectorAll("[data-export-scope]"));
+      return {
+        title: modal.querySelector("#modal-title")?.textContent,
+        scopeChapter: modal.querySelector('[data-export-scope="chapter"]').getAttribute("aria-checked"),
+        scopeWork: modal.querySelector('[data-export-scope="work"]').getAttribute("aria-checked"),
+        titles: document.querySelector("#export-titles").checked,
+        notes: document.querySelector("#export-notes").checked,
+        notesDisabled: document.querySelector("#export-notes").disabled,
+        notesLabel: document.querySelector("#export-notes-label")?.textContent,
+        preview: document.querySelector("#export-preview").textContent,
+        chars: document.querySelector("#export-chars").textContent,
+        focusScope: document.activeElement?.dataset?.exportScope,
+      };
+    })()`);
+    check("导出浮层默认：当前章 / 含标题开 / 附手记关 / 预览与字符统计", exportDefaults.title === "导出 Markdown" && exportDefaults.scopeChapter === "true" && exportDefaults.scopeWork === "false" && exportDefaults.titles === true && exportDefaults.notes === false && !exportDefaults.notesDisabled && exportDefaults.notesLabel.includes("附上作者手记（1 条批注）") && exportDefaults.preview.startsWith("# 最后一班电梯\n\n## 第 4 章 有人代签") && exportDefaults.preview.split("\n").every((line) => !line.startsWith("　　")) && exportDefaults.chars.includes("字符") && exportDefaults.chars.includes("行"), JSON.stringify({ ...exportDefaults, preview: exportDefaults.preview.slice(0, 80) }));
+    // scope work
+    await ev(`document.querySelector('[data-export-scope="work"]').click()`);
+    await wait(100);
+    const exportWorkPreview = await ev(`document.querySelector("#export-preview").textContent`);
+    check("导出范围切到整部作品：包含全部章节标题", exportWorkPreview.includes("## 第 1 章 停运通知") && exportWorkPreview.includes("## 第 6 章 归还登记") && exportWorkPreview.includes("## 第 4 章 有人代签"), exportWorkPreview.slice(0, 120));
+    await ev(`document.querySelector('[data-export-scope="chapter"]').click()`);
+    await wait(80);
+    const exportNoTitle = await ev(`(() => { document.querySelector("#export-titles").click(); return true; })()`);
+    await wait(100);
+    const withoutTitle = await ev(`document.querySelector("#export-preview").textContent`);
+    await ev(`document.querySelector("#export-titles").click()`);
+    await wait(100);
+    await ev(`document.querySelector("#export-notes").click()`);
+    await wait(100);
+    const withNotes = await ev(`document.querySelector("#export-preview").textContent`);
+    check("导出选项实时更新预览（标题开关、作者手记以 --- 分隔追加）", exportNoTitle && !withoutTitle.includes("# 最后一班电梯") && !withoutTitle.includes("## 第 4 章") && withNotes.includes("---") && withNotes.includes("## 作者手记") && withNotes.includes("### 第 4 章 有人代签") && withNotes.includes("导出用作者手记。"), JSON.stringify({ noTitle: withoutTitle.slice(0, 60), withNotes: withNotes.slice(-160) }));
+    // copy
+    let clipboardText = "";
+    try {
+      await cdp.send("Browser.grantPermissions", { origin: BASE_URL.replace(/\/$/, ""), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+    } catch {}
+    await ev(`document.querySelector('[data-ux="export-copy"]').click()`);
+    await waitFor(`document.querySelector("#export-feedback")?.textContent.includes("已复制")`, 3000, "copy feedback");
+    try {
+      clipboardText = await ev(`navigator.clipboard.readText()`);
+    } catch {}
+    const copyFeedback = await ev(`document.querySelector("#export-feedback").textContent`);
+    const previewNow = await ev(`document.querySelector("#export-preview").textContent`);
+    check("复制 Markdown：剪贴板内容与预览一致并给出内联反馈", copyFeedback.includes("已复制 Markdown 到剪贴板") && (!clipboardText || clipboardText.trim() === previewNow.trim()), JSON.stringify({ feedback: copyFeedback, clipboardLen: clipboardText.length, previewLen: previewNow.length }));
+    // download
+    const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "inkstone-download-"));
+    try {
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+    } catch {}
+    await ev(`document.querySelector('[data-ux="export-download"]').click()`);
+    await waitFor(`document.querySelector("#export-feedback")?.textContent.includes("已生成")`, 3000, "download feedback");
+    await wait(400);
+    const dlFiles = fs.readdirSync(downloadDir);
+    const dlFeedback = await ev(`document.querySelector("#export-feedback").textContent`);
+    const expectedDownloadName = "最后一班电梯-第4章-有人代签.md";
+    const downloaded = dlFiles.find((name) => name === expectedDownloadName);
+    const downloadedContent = downloaded ? fs.readFileSync(path.join(downloadDir, downloaded), "utf8") : "";
+    check("下载 .md：文件名与内容符合范围/选项且内联反馈", Boolean(downloaded) && dlFeedback.includes(expectedDownloadName) && downloadedContent.trim() === previewNow.trim(), JSON.stringify({ dlFiles, feedback: dlFeedback }));
+    fs.rmSync(downloadDir, { recursive: true, force: true });
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(250);
+    check("Esc 关闭导出浮层并归还焦点到触发入口「更多」", await ev(`!document.querySelector("dialog.modal.mode-export[open]") && document.activeElement?.id === "more-btn"`));
+
+    // ------------------------------------------------------------------
+    // 20. Version history: preview, restore confirm + backup, undo, toast, manual snapshot
+    // ------------------------------------------------------------------
+    const versionPrepDraft = (await ev(`document.querySelector("#writer").value`)) + "\n\n　　版本同内容测试。";
+    await setEditorValue(versionPrepDraft, versionPrepDraft.length, versionPrepDraft.length);
+    await cdp.combo(true, false, false, "s", "KeyS", 83);
+    await waitFor(`Boolean(document.querySelector(".change-panel"))`, 4000, "manual save before versions");
+    await ev(`document.querySelector(".change-panel .close-btn").click()`);
+    await wait(120);
+    const noteCountBeforeVersion = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-notes") || "[]").length`);
+    const handoffBeforeVersion = await ev(`localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || ""`);
+    await clickSelector(".history-link");
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "versions open");
+    await wait(120);
+    const versionsInfo = await ev(`(() => {
+      const modal = document.querySelector("dialog.modal.mode-versions");
+      const grid = getComputedStyle(modal.querySelector(".versions"));
+      return {
+        title: modal.querySelector("#modal-title")?.textContent,
+        columns: grid.gridTemplateColumns.split(" ").length,
+        chapterOptions: Array.from(modal.querySelectorAll("#ver-chapter option")).map((o) => o.textContent),
+        chapterValue: modal.querySelector("#ver-chapter").value,
+        items: Array.from(modal.querySelectorAll(".ver-item")).map((el) => el.innerText.replace(/\\n/g, " | ")),
+        preview: modal.querySelector(".version-text")?.textContent,
+        selected: modal.querySelector(".ver-item[aria-current='true']")?.innerText.replace(/\\n/g, " | "),
+      };
+    })()`);
+    check("版本历史浮层：720 两栏、章节下拉、版本列表（时间/字数/差值/摘要/首行）与预览", versionsInfo.title === "版本历史" && versionsInfo.columns === 2 && versionsInfo.chapterOptions.length === 6 && versionsInfo.chapterOptions[0].includes("停运通知") && versionsInfo.chapterValue === "4" && versionsInfo.items.length >= 3 && versionsInfo.items.some((text) => text.includes("手动保存")) && versionsInfo.items.some((text) => text.includes("调整本章结尾段落") || text.includes("恢复前自动备份")) && versionsInfo.selected === versionsInfo.items.find((text) => text.includes("手动保存")) && versionsInfo.preview && versionsInfo.preview.split("\n").every((line) => !line.startsWith("　　")), JSON.stringify({ count: versionsInfo.items.length, selected: versionsInfo.selected, columns: versionsInfo.columns }));
+    // select older version preview changes
+    await ev(`document.querySelectorAll(".ver-item")[2].click()`);
+    await wait(100);
+    const previewOlder = await ev(`(() => { const m = document.querySelector("dialog.modal.mode-versions"); return { preview: m.querySelector(".version-text").textContent, selectedIndex: Array.from(m.querySelectorAll(".ver-item")).findIndex((el) => el.getAttribute("aria-current") === "true") }; })()`);
+    check("点选版本切换预览并标记 aria-current", previewOlder.selectedIndex === 2 && previewOlder.preview !== versionsInfo.preview, JSON.stringify({ selectedIndex: previewOlder.selectedIndex }));
+    // select current-content manual version -> restore says no need
+    const latestManualIndex = versionsInfo.items.findIndex((text) => text.includes("手动保存"));
+    await ev(`document.querySelectorAll(".ver-item")[${Math.max(0, latestManualIndex)}].click()`);
+    await wait(80);
+    const countBeforeNoop = await ev(`document.querySelectorAll(".ver-item").length`);
+    await ev(`document.querySelector('[data-ux="version-restore"]').click()`);
+    await wait(80);
+    await ev(`document.querySelector('[data-ux="version-confirm-restore"]').click()`);
+    await wait(150);
+    const noopRestore = await ev(`(() => ({ feedback: document.querySelector("dialog.modal.mode-versions .feedback")?.textContent, count: document.querySelectorAll(".ver-item").length }))()`);
+    check("与当前正文一致的版本点击恢复提示「无需恢复」且不生成备份", noopRestore.feedback?.includes("无需恢复") && noopRestore.count === countBeforeNoop, JSON.stringify(noopRestore));
+    // select older version -> restore confirm -> backup 1 -> inline undo -> restore again -> close toast undo
+    const currentDraftBeforeRestore = await ev(`document.querySelector("#writer").value`);
+    await ev(`document.querySelectorAll(".ver-item")[2].click()`);
+    await wait(80);
+    const targetVersionPreview = await ev(`document.querySelector("dialog.modal.mode-versions .version-text").textContent`);
+    const countBeforeRestore = await ev(`document.querySelectorAll(".ver-item").length`);
+    await ev(`document.querySelector('[data-ux="version-restore"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".ver-confirm"))`, 2000, "restore confirm");
+    const confirmText = await ev(`document.querySelector(".ver-confirm").textContent`);
+    await ev(`document.querySelector('[data-ux="version-cancel-confirm"]').click()`);
+    await wait(80);
+    const cancelledCount = await ev(`document.querySelectorAll(".ver-item").length`);
+    await ev(`document.querySelector('[data-ux="version-restore"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".ver-confirm"))`, 2000, "restore confirm 2");
+    await ev(`document.querySelector('[data-ux="version-confirm-restore"]').click()`);
+    await wait(180);
+    const restoredState = await ev(`(() => {
+      const items = Array.from(document.querySelectorAll(".ver-item")).map((el) => el.innerText.replace(/\\n/g, " | "));
+      const backupCount = items.filter((text) => text.includes("恢复前自动备份")).length;
+      return {
+        backupCount,
+        count: items.length,
+        editor: document.querySelector("#writer").value,
+        inlineUndo: Boolean(document.querySelector(".ver-undo")),
+        inlineText: document.querySelector(".ver-undo")?.textContent,
+        notes: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-notes") || "[]").length,
+        handoff: localStorage.getItem("inkstone.project.last-elevator.serial-handoff") || "",
+        versionKey: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").length,
+        aggregated: (JSON.parse(localStorage.getItem("inkstone.project.last-elevator.version-history") || "{}")["4"] || []).length,
+      };
+    })()`);
+    check("恢复前内联确认；取消不产生变化", confirmText.includes("替换") && confirmText.includes("备份") && confirmText.includes("撤销") && cancelledCount === countBeforeRestore, confirmText);
+    check("确认恢复：自动生成 1 条「恢复前自动备份」、替换当前章正文、不改批注/变化确认", restoredState.backupCount === 1 && restoredState.count === countBeforeRestore + 1 && restoredState.editor.replace(/^　　/gm, "").trim() === targetVersionPreview.trim() && restoredState.inlineUndo && restoredState.inlineText.includes("已恢复到该版本") && restoredState.notes === noteCountBeforeVersion && restoredState.handoff === handoffBeforeVersion && restoredState.versionKey === restoredState.aggregated, JSON.stringify({ backupCount: restoredState.backupCount, notes: restoredState.notes, versionKey: restoredState.versionKey, aggregated: restoredState.aggregated }));
+    // inline undo
+    await ev(`document.querySelector('[data-ux="version-undo"]').click()`);
+    await wait(180);
+    const inlineUndoState = await ev(`(() => ({
+      editor: document.querySelector("#writer").value,
+      count: document.querySelectorAll(".ver-item").length,
+      backupCount: Array.from(document.querySelectorAll(".ver-item")).filter((el) => el.innerText.includes("恢复前自动备份")).length,
+      feedback: document.querySelector("dialog.modal.mode-versions .feedback")?.textContent,
+    }))()`);
+    check("内联「撤销恢复」还原正文并移除自动备份", inlineUndoState.editor === currentDraftBeforeRestore && inlineUndoState.count === countBeforeRestore && inlineUndoState.backupCount === 0 && inlineUndoState.feedback.includes("已撤销恢复"), JSON.stringify({ count: inlineUndoState.count, feedback: inlineUndoState.feedback }));
+    // restore again and close -> toast undo
+    await ev(`document.querySelectorAll(".ver-item")[2].click()`);
+    await wait(80);
+    await ev(`document.querySelector('[data-ux="version-restore"]').click()`);
+    await wait(80);
+    await ev(`document.querySelector('[data-ux="version-confirm-restore"]').click()`);
+    await wait(150);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(250);
+    const toastState = await ev(`(() => ({ modal: Boolean(document.querySelector("dialog.modal.mode-versions[open]")), toast: document.querySelector(".wb-toast")?.textContent, focus: document.activeElement?.classList.contains("history-link") }))()`);
+    check("关闭版本浮层后底部出现约 9 秒撤销轻提示，焦点回「版本历史」入口", !toastState.modal && toastState.toast?.includes("已恢复版本") && toastState.toast.includes("撤销") && toastState.focus, JSON.stringify(toastState));
+    await ev(`document.querySelector(".wb-toast .toast-action").click()`);
+    await wait(200);
+    const toastUndoState = await ev(`(() => ({ editor: document.querySelector("#writer").value, toast: Boolean(document.querySelector(".wb-toast")), backupCount: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").filter((v) => v.summary === "恢复前自动备份").length }))()`);
+    check("底部轻提示「撤销」还原正文并移除自动备份", toastUndoState.editor === currentDraftBeforeRestore && !toastUndoState.toast && toastUndoState.backupCount === 0, JSON.stringify({ backupCount: toastUndoState.backupCount }));
+    // manual snapshot dedup
+    const manualBefore = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").filter((v) => v.summary === "手动保存").length`);
+    const manualDraft = currentDraftBeforeRestore + "\n\n　　手动快照测试。";
+    await setEditorValue(manualDraft, manualDraft.length, manualDraft.length);
+    await cdp.combo(true, false, false, "s", "KeyS", 83);
+    await waitFor(`Boolean(document.querySelector(".change-panel"))`, 4000, "manual save snapshot");
+    await ev(`document.querySelector(".change-panel .close-btn").click()`);
+    await wait(100);
+    const manualAfter = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").filter((v) => v.summary === "手动保存").length`);
+    await cdp.combo(true, false, false, "s", "KeyS", 83);
+    await wait(500);
+    const manualAfterRepeat = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").filter((v) => v.summary === "手动保存").length`);
+    const panelAfterRepeat = await ev(`Boolean(document.querySelector(".change-panel"))`);
+    await ev(`document.querySelector(".change-panel .close-btn")?.click()`);
+    check("⌘S 正文变化时追加「手动保存」快照，不重复追加", manualAfter === manualBefore + 1 && manualAfterRepeat === manualAfter, JSON.stringify({ manualBefore, manualAfter, manualAfterRepeat }));
+    void panelAfterRepeat;
+
+    // ------------------------------------------------------------------
+    // 21. Writing session modal & persistence
+    // ------------------------------------------------------------------
+    await cdp.combo(true, false, true, "t", "KeyT", 84);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-sessions[open]"))`, 3000, "sessions open");
+    await wait(150);
+    const sessionsInfo = await ev(`(() => {
+      const modal = document.querySelector("dialog.modal.mode-sessions");
+      const bars = Array.from(modal.querySelectorAll(".bar-col"));
+      return {
+        title: modal.querySelector("#modal-title")?.textContent,
+        stats: modal.querySelectorAll(".stat").length,
+        bars: bars.length,
+        todayCount: modal.querySelectorAll(".bar-col.today").length,
+        todayBg: getComputedStyle(modal.querySelector(".bar-col.today .bar")).backgroundColor,
+        otherBg: getComputedStyle(modal.querySelector(".bar-col:not(.today) .bar")).backgroundColor,
+        barLabels: bars.map((b) => b.getAttribute("aria-label")),
+        barTags: bars.map((b) => b.tagName),
+        live: modal.querySelector("#session-live")?.textContent,
+        rowCount: modal.querySelectorAll(".session-row").length,
+        hasCurrent: Boolean(modal.querySelector(".session-row.current")),
+        today: modal.querySelector("#session-today")?.textContent,
+        recordBtn: modal.querySelector('[data-ux="session-record"]')?.textContent,
+      };
+    })()`);
+    check("码字会话浮层：三项统计、最近 7 天柱状（仅今日钴蓝、可聚焦按钮带 aria-label）", sessionsInfo.title === "码字会话" && sessionsInfo.stats === 3 && sessionsInfo.bars === 7 && sessionsInfo.todayCount === 1 && sessionsInfo.todayBg === "rgb(0, 102, 204)" && sessionsInfo.otherBg !== "rgb(0, 102, 204)" && sessionsInfo.barTags.every((t) => t === "BUTTON") && sessionsInfo.barLabels.every((l) => l.includes("字")) && sessionsInfo.hasCurrent && sessionsInfo.recordBtn === "结束并记录本次会话", JSON.stringify({ todayBg: sessionsInfo.todayBg, otherBg: sessionsInfo.otherBg, labels: sessionsInfo.barLabels.slice(-2) }));
+    const live1 = sessionsInfo.live;
+    await wait(1250);
+    const live2 = await ev(`document.querySelector("#session-live").textContent`);
+    check("码字会话实时计时（打开后持续走动）", live1 !== live2, JSON.stringify({ live1, live2 }));
+    const historyBefore = await ev(`JSON.parse(localStorage.getItem("inkstone.project.last-elevator.writing-sessions") || "[]").length`);
+    const todayBefore = await ev(`Number(document.querySelector("#session-today").textContent.replace(/,/g, ""))`);
+    await ev(`document.querySelector('[data-ux="session-record"]').click()`);
+    await wait(220);
+    const afterRecord = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.writing-sessions") || "[]");
+      const active = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.active-writing-session") || "{}");
+      return {
+        flash: document.querySelector(".modal.mode-sessions .feedback")?.textContent,
+        rows: document.querySelectorAll(".modal.mode-sessions .session-row").length,
+        stored: stored.length,
+        newest: stored[0],
+        today: Number(document.querySelector("#session-today").textContent.replace(/,/g, "")),
+        net: document.querySelector("#session-net")?.textContent,
+        earned: active.earned,
+        baseline: active.baseline,
+      };
+    })()`);
+    check("结束并记录本次会话：写入记录并置顶、重置基线、今日累计不减少", afterRecord.flash?.includes("已记录本次会话") && afterRecord.stored === historyBefore + 1 && afterRecord.rows === sessionsInfo.rowCount + 1 && afterRecord.newest && typeof afterRecord.newest.delta === "number" && afterRecord.today >= todayBefore && afterRecord.net.trim() === "+0" && afterRecord.earned >= 0 && Array.isArray(afterRecord.baseline), JSON.stringify({ flash: afterRecord.flash, stored: afterRecord.stored, todayBefore, today: afterRecord.today, net: afterRecord.net, earned: afterRecord.earned }));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    check("Esc 关闭码字会话并归还焦点「更多」", await ev(`!document.querySelector("dialog.modal.mode-sessions[open]") && document.activeElement?.id === "more-btn"`));
+
+    // ------------------------------------------------------------------
+    // 22. Characters drawer: search/filter, edit, new, jump, conflict hint
+    // ------------------------------------------------------------------
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "characters open");
+    await wait(150);
+    const charListInfo = await ev(`(() => {
+      const drawer = document.querySelector("dialog.drawer.mode-characters");
+      return {
+        kicker: drawer.querySelector(".eyebrow")?.textContent,
+        title: drawer.querySelector("#drawer-title")?.textContent,
+        cards: drawer.querySelectorAll(".char-card").length,
+        filters: Array.from(drawer.querySelectorAll(".filter-chip")).map((b) => b.textContent.trim()),
+        footer: drawer.querySelector(".drawer-count")?.textContent,
+        focusSearch: document.activeElement?.id === "char-search",
+        firstCard: drawer.querySelector(".char-card")?.innerText.replace(/\\n/g, " "),
+      };
+    })()`);
+    check("人物抽屉：列表 5 位示例人物、分组计数与搜索焦点", charListInfo.kicker === "工作台 · 人物" && charListInfo.title === "人物" && charListInfo.cards === 5 && charListInfo.filters.join(",") === "全部 5,主要 3,配角 1,提及 1" && charListInfo.footer.includes("共 5 位人物") && charListInfo.focusSearch && charListInfo.firstCard.includes("夏闻"), JSON.stringify(charListInfo));
+    await setInputValue("#char-search", "水草");
+    const charSearch = await ev(`(() => ({ cards: Array.from(document.querySelectorAll(".char-card .char-main strong")).map((el) => el.textContent), count: document.querySelectorAll(".char-card").length }))()`);
+    await setInputValue("#char-search", "");
+    await ev(`document.querySelector('[data-char-filter="main"]').click()`);
+    await wait(100);
+    const charFilter = await ev(`(() => ({ count: document.querySelectorAll(".char-card").length, pressed: document.querySelector('[data-char-filter="main"]').getAttribute("aria-pressed") }))()`);
+    await setInputValue("#char-search", "不存在的人物");
+    const charEmpty = await ev(`(() => ({ text: document.querySelector(".drawer-empty")?.innerText.replace(/\\n/g, " "), hasClear: Boolean(document.querySelector('[data-ux="char-clear"]')) }))()`);
+    await ev(`document.querySelector('[data-ux="char-clear"]').click()`);
+    await wait(120);
+    const charCleared = await ev(`(() => ({ query: document.querySelector("#char-search").value, cards: document.querySelectorAll(".char-card").length }))()`);
+    check("人物搜索/分组筛选/无结果空态与清除筛选", JSON.stringify(charSearch.cards) === JSON.stringify(["拎摄影包的男孩"]) && charFilter.count === 3 && charFilter.pressed === "true" && charEmpty.text.includes("没有找到匹配的人物") && charEmpty.hasClear && charCleared.query === "" && charCleared.cards === 5, JSON.stringify({ charSearch, charFilter, charEmpty, charCleared }));
+    // edit character
+    await ev(`document.querySelector('[data-char-open="c-xiawen"]').click()`);
+    await wait(120);
+    const charDetail = await ev(`(() => ({ name: document.querySelector("#char-name").value, role: document.querySelector("#char-role").value, line: document.querySelector("#char-line").value, group: document.querySelector('input[name="char-group"]:checked')?.value, first: document.querySelector("#char-first").value, storyChecks: document.querySelectorAll('input[name="char-story"]').length }))()`);
+    check("人物详情表单字段（姓名/身份/分组/一句话/首次登场/关联故事线）", charDetail.name === "夏闻" && charDetail.role === "主角" && charDetail.group === "main" && charDetail.first === "0" && charDetail.storyChecks === 4, JSON.stringify(charDetail));
+    await setInputValue("#char-role", "主角·作者改");
+    await setInputValue("#char-line", "作者亲自改写的夏闻简介。");
+    await ev(`document.querySelector('[data-ux="char-save"]').click()`);
+    await wait(180);
+    const charSaved = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.characters") || "[]");
+      const item = stored.find((c) => c.id === "c-xiawen");
+      return { feedback: document.querySelector("#char-feedback")?.textContent, item };
+    })()`);
+    check("人物编辑保存：写入本机并标记作者手改与字段", charSaved.feedback.includes("已保存修改到本机") && charSaved.item.role === "主角·作者改" && charSaved.item.line === "作者亲自改写的夏闻简介。" && charSaved.item.authorEdited === true && charSaved.item.authorFields.includes("role") && charSaved.item.authorFields.includes("line"), JSON.stringify({ feedback: charSaved.feedback, authorFields: charSaved.item?.authorFields }));
+    await ev(`document.querySelector('[data-ux="char-back"]').click()`);
+    await wait(100);
+    const charListUpdated = await ev(`document.querySelector('[data-char-open="c-xiawen"]').innerText.replace(/\\n/g, " ")`);
+    check("人物列表即时反映作者修改", charListUpdated.includes("主角·作者改") && charListUpdated.includes("作者亲自改写的夏闻简介"), charListUpdated.slice(0, 100));
+    // new character with empty validation
+    await ev(`document.querySelector('.drawer-foot [data-ux="char-new"]').click()`);
+    await wait(120);
+    await ev(`document.querySelector('[data-ux="char-save"]').click()`);
+    await wait(120);
+    const charEmptyError = await ev(`(() => ({ feedback: document.querySelector("#char-feedback")?.textContent, focus: document.activeElement?.id === "char-name" }))()`);
+    await setInputValue("#char-name", "测试人物甲");
+    await setInputValue("#char-role", "旁白");
+    await setInputValue("#char-line", "新人物简介。");
+    await ev(`document.querySelector('input[name="char-story"]').click()`);
+    await ev(`document.querySelector('[data-ux="char-save"]').click()`);
+    await wait(200);
+    const charCreated = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.characters") || "[]");
+      const item = stored.find((c) => c.name === "测试人物甲");
+      return { feedback: document.querySelector("#char-feedback")?.textContent, count: stored.length, item };
+    })()`);
+    check("新建人物：空名校验聚焦、创建后写入列表与本机存储", charEmptyError.feedback === "请填写人物姓名。" && charEmptyError.focus && charCreated.feedback.includes("已创建并保存到本机") && charCreated.count === 6 && charCreated.item && charCreated.item.authorEdited === true && charCreated.item.role === "旁白", JSON.stringify({ charEmptyError, feedback: charCreated.feedback, count: charCreated.count, authorFields: charCreated.item?.authorFields }));
+    // jump to first chapter (c-boy firstChapter=1 -> chapter 2)
+    await ev(`document.querySelector('[data-ux="char-back"]').click()`);
+    await wait(100);
+    await ev(`document.querySelector('[data-char-open="c-boy"]').click()`);
+    await wait(120);
+    await ev(`document.querySelector('[data-ux="char-jump"]').click()`);
+    await wait(350);
+    const jumpChar = await ev(`(() => ({ chapter: document.querySelector("#chapter-name").textContent, drawer: Boolean(document.querySelector("dialog.drawer[open]")), focusEditor: document.activeElement?.id === "writer" }))()`);
+    check("人物「跳到首次登场」关闭抽屉并跳章聚焦正文", jumpChar.chapter === "第七层" && !jumpChar.drawer && jumpChar.focusEditor, JSON.stringify(jumpChar));
+    // current chapter jump scrolls to top
+    await ev(`document.querySelector("#viewport").scrollTop = 120; document.querySelector("#viewport").dispatchEvent(new Event("scroll"));`);
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "characters reopen jump");
+    await wait(120);
+    await ev(`document.querySelector('[data-char-open="c-boy"]').click()`);
+    await wait(100);
+    await ev(`document.querySelector('[data-ux="char-jump"]').click()`);
+    await wait(300);
+    const jumpCurrent = await ev(`(() => ({ chapter: document.querySelector("#chapter-name").textContent, scroll: document.querySelector("#viewport").scrollTop, focusEditor: document.activeElement?.id === "writer" }))()`);
+    check("人物跳转当前章：关闭抽屉并回到章首聚焦正文", jumpCurrent.chapter === "第七层" && jumpCurrent.scroll === 0 && jumpCurrent.focusEditor, JSON.stringify(jumpCurrent));
+    // conflict hint visible
+    await ev(`localStorage.setItem("inkstone.project.last-elevator.character-conflicts", JSON.stringify([{ id: "cf-1", entity: "character", name: "夏闻", field: "role", authorValue: "作者版", agentValue: "Agent版", message: "人物「夏闻」的身份标签已被作者改为「作者版」，Agent 提取为「Agent版」，已保留作者版本。", createdAt: new Date().toISOString() }]))`);
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "characters conflict");
+    await wait(150);
+    const conflictBanner = await ev(`(() => ({ text: document.querySelector(".conflict-banner")?.innerText.replace(/\\n/g, " "), button: document.querySelector(".conflict-banner button")?.textContent }))()`);
+    await ev(`document.querySelector(".conflict-banner button").click()`);
+    await wait(120);
+    const conflictCleared = await ev(`(() => ({ banner: Boolean(document.querySelector(".conflict-banner")), stored: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.character-conflicts") || "[]").length }))()`);
+    check("Agent 抽取与作者手改冲突时可见提示并保留作者版本（可确认关闭）", conflictBanner.text?.includes("冲突") && conflictBanner.text.includes("保留作者版本") && conflictBanner.button === "知道了" && !conflictCleared.banner && conflictCleared.stored === 0, JSON.stringify({ conflictBanner, conflictCleared }));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    check("Esc 关闭人物抽屉并归还焦点「更多」", await ev(`!document.querySelector("dialog.drawer.mode-characters[open]") && document.activeElement?.id === "more-btn"`));
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+
+    // ------------------------------------------------------------------
+    // 23. Storylines drawer: status tri-state, nodes jump, new, conflict hint
+    // ------------------------------------------------------------------
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "storylines open");
+    await wait(150);
+    const storyInfo = await ev(`(() => {
+      const drawer = document.querySelector("dialog.drawer.mode-storylines");
+      const cards = Array.from(drawer.querySelectorAll(".story-card"));
+      return {
+        kicker: drawer.querySelector(".eyebrow")?.textContent,
+        title: drawer.querySelector("#drawer-title")?.textContent,
+        summary: drawer.querySelector(".story-summary")?.textContent,
+        cards: cards.length,
+        firstNodes: Array.from(cards[0].querySelectorAll(".story-node .node-num")).map((el) => el.textContent),
+        focusNew: document.activeElement?.id === "story-new",
+        hasCanvas: Boolean(drawer.querySelector("canvas, svg.relationship-graph")),
+      };
+    })()`);
+    check("故事线抽屉：摘要计数、4 条示例、线性节点按章节排序、无画布", storyInfo.kicker === "工作台 · 故事线" && storyInfo.title === "故事线" && storyInfo.summary === "共 4 条故事线 · 进行中 2 / 待回收 2 / 已回收 0" && storyInfo.cards === 4 && JSON.stringify(storyInfo.firstNodes) === JSON.stringify(["01", "03", "04", "05"]) && storyInfo.focusNew && !storyInfo.hasCanvas, JSON.stringify(storyInfo));
+    // status menu Esc two-level
+    await ev(`document.querySelector('[data-story-status="sl-elevator"]').click()`);
+    await wait(120);
+    const statusMenuInfo = await ev(`(() => ({ menu: Boolean(document.querySelector(".status-menu")), options: Array.from(document.querySelectorAll(".status-menu .status-opt")).map((b) => ({ text: b.textContent.trim(), checked: b.getAttribute("aria-checked") })) }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    const menuEsc = await ev(`(() => ({ menu: Boolean(document.querySelector(".status-menu")), drawerOpen: Boolean(document.querySelector("dialog.drawer.mode-storylines[open]")), focus: document.activeElement?.dataset?.storyStatus === "sl-elevator" }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    const drawerEsc = await ev(`(() => ({ drawerOpen: Boolean(document.querySelector("dialog.drawer.mode-storylines[open]")), focusMore: document.activeElement?.id === "more-btn" }))()`);
+    check("故事线状态菜单三态与选中对勾；Esc 先关菜单再关抽屉并归还焦点", statusMenuInfo.menu && statusMenuInfo.options.length === 3 && statusMenuInfo.options.find((o) => o.text === "待回收")?.checked === "true" && !menuEsc.menu && menuEsc.drawerOpen && menuEsc.focus && !drawerEsc.drawerOpen && drawerEsc.focusMore, JSON.stringify({ statusMenuInfo, menuEsc, drawerEsc }));
+    // set status done
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "storylines reopen status");
+    await wait(120);
+    await ev(`document.querySelector('[data-story-status="sl-elevator"]').click()`);
+    await wait(100);
+    await ev(`document.querySelector('[data-ux="story-set-status"][data-story-id="sl-elevator"][data-status="done"]').click()`);
+    await wait(180);
+    const storyStatusChanged = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.storylines") || "[]");
+      const item = stored.find((s) => s.id === "sl-elevator");
+      return { summary: document.querySelector(".story-summary")?.textContent, chip: document.querySelector('[data-story-status="sl-elevator"]')?.innerText.trim(), item, menu: Boolean(document.querySelector(".status-menu")) };
+    })()`);
+    check("切换故事线状态即时持久化并标记作者手改", storyStatusChanged.item.status === "done" && storyStatusChanged.item.authorEdited === true && storyStatusChanged.item.authorFields.includes("status") && storyStatusChanged.summary === "共 4 条故事线 · 进行中 2 / 待回收 1 / 已回收 1" && storyStatusChanged.chip.includes("已回收") && !storyStatusChanged.menu, JSON.stringify({ summary: storyStatusChanged.summary, chip: storyStatusChanged.chip, authorFields: storyStatusChanged.item?.authorFields }));
+    // click node jump
+    await ev(`document.querySelector('[data-ux="story-jump"][data-story-jump="0"]').click()`);
+    await wait(350);
+    const storyJump = await ev(`(() => ({ chapter: document.querySelector("#chapter-name").textContent, drawer: Boolean(document.querySelector("dialog.drawer[open]")), focusEditor: document.activeElement?.id === "writer" }))()`);
+    check("点击故事线章节节点关闭抽屉并跳章", storyJump.chapter === "停运通知" && !storyJump.drawer && storyJump.focusEditor, JSON.stringify(storyJump));
+    // new storyline validation and sorted nodes
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "storylines new");
+    await wait(120);
+    await ev(`document.querySelector('[data-ux="story-new"]').click()`);
+    await wait(120);
+    await ev(`document.querySelector('[data-ux="story-save"]').click()`);
+    await wait(100);
+    const storyEmptyError = await ev(`(() => ({ feedback: document.querySelector("#story-feedback")?.textContent, focus: document.activeElement?.id === "story-name" }))()`);
+    await setInputValue("#story-name", "测试故事线");
+    await ev(`document.querySelector('input[name="story-status"][value="pending"]').click()`);
+    await ev(`document.querySelectorAll('input[name="story-char"]')[0].click(); document.querySelectorAll('input[name="story-char"]')[1].click();`);
+    await ev(`document.querySelector('input[name="story-node"][value="2"]').click(); document.querySelector('input[name="story-node"][value="0"]').click();`);
+    await ev(`document.querySelector('[data-ux="story-save"]').click()`);
+    await wait(200);
+    const storyCreated = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.storylines") || "[]");
+      const item = stored.find((s) => s.name === "测试故事线");
+      const card = item ? Array.from(document.querySelectorAll(".story-card")).find((el) => el.innerText.includes("测试故事线")) : null;
+      return { count: stored.length, item, nodes: card ? Array.from(card.querySelectorAll(".node-num")).map((el) => el.textContent) : [], summary: document.querySelector(".story-summary")?.textContent };
+    })()`);
+    check("新增故事线：名称为空内联报错；保存后节点按章节号排序并持久化", storyEmptyError.feedback === "请填写故事线名称。" && storyEmptyError.focus && storyCreated.count === 5 && storyCreated.item && storyCreated.item.status === "pending" && JSON.stringify(storyCreated.item.nodes) === JSON.stringify([0, 2]) && storyCreated.item.authorEdited === true && JSON.stringify(storyCreated.nodes) === JSON.stringify(["01", "03"]) && storyCreated.summary.includes("共 5 条故事线"), JSON.stringify({ storyEmptyError, count: storyCreated.count, nodes: storyCreated.nodes, item: storyCreated.item && { status: storyCreated.item.status, nodes: storyCreated.item.nodes, characters: storyCreated.item.characters, authorFields: storyCreated.item.authorFields } }));
+    // conflict banner for storylines
+    await ev(`localStorage.setItem("inkstone.project.last-elevator.storyline-conflicts", JSON.stringify([{ id: "sf-1", entity: "storyline", name: "父亲失踪线", field: "status", authorValue: "已回收", agentValue: "进行中", message: "故事线「父亲失踪线」的状态已被作者改为「已回收」，Agent 提取为「进行中」，已保留作者版本。", createdAt: new Date().toISOString() }]))`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(180);
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "storylines conflict");
+    await wait(150);
+    const storyConflict = await ev(`document.querySelector(".conflict-banner")?.innerText.replace(/\\n/g, " ")`);
+    await ev(`document.querySelector(".conflict-banner button").click()`);
+    await wait(100);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    check("故事线冲突提示可见并可清除", storyConflict?.includes("保留作者版本") && storyConflict.includes("父亲失踪线"), storyConflict?.slice(0, 80));
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+
+    // ------------------------------------------------------------------
+    // 24. Works panel: new work, import (sample/txt/md/docx/errors), no auto-open, namespaces
+    // ------------------------------------------------------------------
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works open for new");
+    await wait(120);
+    const worksPanelInitial = await ev(`(() => {
+      const panel = document.querySelector(".panel-dialog.mode-works");
+      const file = panel.querySelector("#import-file");
+      return {
+        title: panel.querySelector("h2")?.textContent,
+        rows: panel.querySelectorAll(".work-row").length,
+        moreButtons: panel.querySelectorAll(".work-more").length,
+        newBtn: panel.querySelector('[data-ux="new-work-toggle"]')?.textContent.trim(),
+        dropText: panel.querySelector("#import-drop")?.innerText.replace(/\\n/g, " "),
+        accept: file?.getAttribute("accept"),
+        sample: panel.querySelector('[data-ux="import-sample"]')?.textContent,
+        note: panel.querySelector(".panel-note")?.textContent,
+        hasLegacy: panel.innerText.includes("完整工作台"),
+      };
+    })()`);
+    check("作品面板：作品行「…」、新建作品、导入虚线区（接受 txt/md/doc/docx）、示例稿件，无「完整工作台」", worksPanelInitial.title === "作品" && worksPanelInitial.rows === 2 && worksPanelInitial.moreButtons === 2 && worksPanelInitial.newBtn.includes("新建作品") && worksPanelInitial.dropText.includes("导入作品") && worksPanelInitial.dropText.includes("20 MB") && worksPanelInitial.accept === ".txt,.md,.doc,.docx" && worksPanelInitial.sample === "使用示例稿件" && worksPanelInitial.note.includes("每部作品各自保留人物、故事线、版本与设置") && !worksPanelInitial.hasLegacy, JSON.stringify(worksPanelInitial));
+    // new work validation
+    await ev(`document.querySelector('[data-ux="new-work-toggle"]').click()`);
+    await waitFor(`Boolean(document.querySelector("#new-work-title"))`, 2000, "new work input");
+    await ev(`document.querySelector("#new-work-form button[type=submit]").click()`);
+    await wait(80);
+    const newEmpty = await ev(`({ error: document.querySelector(".works-foot .feedback.err")?.textContent, focus: document.activeElement?.id === "new-work-title" })`);
+    await setInputValue("#new-work-title", "最后一班电梯");
+    await ev(`document.querySelector("#new-work-form button[type=submit]").click()`);
+    await wait(80);
+    const newDup = await ev(`document.querySelector(".works-foot .feedback.err")?.textContent`);
+    await setInputValue("#new-work-title", "新测试作品");
+    await ev(`document.querySelector("#new-work-form button[type=submit]").click()`);
+    await wait(150);
+    const newCreated = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "新测试作品");
+      return { notice: document.querySelector(".works-body .feedback.ok")?.textContent, rows: document.querySelectorAll(".work-row").length, item, active: document.querySelector("#work-name")?.textContent };
+    })()`);
+    check("新建作品：空名校验、重名校验、创建后留在当前作品并持久化", newEmpty.error === "请填写作品名。" && newEmpty.focus && newDup === "已有同名作品，请换一个名字。" && newCreated.notice?.includes("已新建《新测试作品》") && newCreated.rows === 3 && newCreated.item && newCreated.active === "最后一班电梯", JSON.stringify({ newEmpty, newDup, notice: newCreated.notice, rows: newCreated.rows }));
+    const newWorkId = newCreated.item.id;
+    // open newly created work -> empty namespace states
+    await ev(`document.querySelector('[data-work="${newWorkId}"]').click()`);
+    await wait(400);
+    const newWorkView = await ev(`(() => ({ work: document.querySelector("#work-name").textContent, chapter: document.querySelector("#chapter-name").textContent, writer: document.querySelector("#writer").value, count: document.querySelector("#chapter-count").textContent }))()`);
+    check("打开新作品：独立空章节/正文/字数，不沿用其他作品内容", newWorkView.work === "新测试作品" && newWorkView.chapter === "未命名章节" && newWorkView.writer === "" && newWorkView.count === "0 字", JSON.stringify(newWorkView));
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "new work empty chars");
+    await wait(100);
+    const newCharsEmpty = await ev(`document.querySelector(".drawer-empty")?.innerText.replace(/\\n/g, " ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "new work empty storylines");
+    await wait(100);
+    const newStoriesEmpty = await ev(`document.querySelector(".drawer-empty")?.innerText.replace(/\\n/g, " ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await clickSelector(".history-link");
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "new work empty versions");
+    const newVersionsEmpty = await ev(`document.querySelector(".modal.mode-versions .ver-empty")?.textContent`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "t", "KeyT", 84);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-sessions[open]"))`, 3000, "new work sessions");
+    const newSessionsEmpty = await ev(`(() => ({ empty: Boolean(document.querySelector(".modal.mode-sessions .drawer-empty")), rows: document.querySelectorAll(".modal.mode-sessions .session-row").length }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    check("新作品拥有独立空状态：人物/故事线/版本/会话均不显示其他作品数据", newCharsEmpty?.includes("还没有人物") && newStoriesEmpty?.includes("还没有故事线") && newVersionsEmpty?.includes("还没有历史版本") && newSessionsEmpty.empty && newSessionsEmpty.rows === 1, JSON.stringify({ newCharsEmpty, newStoriesEmpty, newVersionsEmpty, newSessionsEmpty }));
+    // switch back to last-elevator
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works switch back");
+    await ev(`document.querySelector('[data-work="last-elevator"]').click()`);
+    await wait(400);
+    // sample import
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works for sample");
+    await wait(100);
+    await ev(`document.querySelector('[data-ux="import-sample"]').click()`);
+    await wait(80);
+    const parsingState = await ev(`(() => ({ text: document.querySelector(".import-state")?.innerText.replace(/\\n/g, " "), spinner: Boolean(document.querySelector(".import-state .spinner")), role: document.querySelector(".import-state")?.getAttribute("role") }))()`);
+    await waitFor(`Boolean(document.querySelector(".import-state.ok"))`, 3000, "sample import success");
+    const sampleSuccess = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "雨夜归舟");
+      return {
+        text: document.querySelector(".import-state.ok")?.innerText.replace(/\\n/g, " "),
+        actions: Array.from(document.querySelectorAll(".import-actions button")).map((b) => b.textContent.trim()),
+        active: document.querySelector("#work-name")?.textContent,
+        item,
+        versions1: JSON.parse(localStorage.getItem("inkstone.project." + (item?.id || "") + ".chapter.1.history") || "[]")[0]?.summary,
+        versions2: JSON.parse(localStorage.getItem("inkstone.project." + (item?.id || "") + ".chapter.2.history") || "[]")[0]?.summary,
+        chars: localStorage.getItem("inkstone.project." + (item?.id || "") + ".characters"),
+        stories: localStorage.getItem("inkstone.project." + (item?.id || "") + ".storylines"),
+        sessions: localStorage.getItem("inkstone.project." + (item?.id || "") + ".writing-sessions"),
+      };
+    })()`);
+    check("示例稿件导入：解析中→成功态（2 章）、不自动打开当前作品、写入独立空间与章节版本快照", parsingState.spinner && parsingState.role === "status" && parsingState.text.includes("雨夜归舟.md") && sampleSuccess.text.includes("已导入《雨夜归舟》") && sampleSuccess.text.includes("共 2 章") && sampleSuccess.actions.join(",") === "打开作品,继续导入" && sampleSuccess.active === "最后一班电梯" && sampleSuccess.item?.chapters.length === 2 && sampleSuccess.versions1 === "导入时的文本" && sampleSuccess.versions2 === "导入时的文本" && sampleSuccess.chars === "[]" && sampleSuccess.stories === "[]" && sampleSuccess.sessions === "[]", JSON.stringify({ parsingState, text: sampleSuccess.text, active: sampleSuccess.active, versions1: sampleSuccess.versions1 }));
+    const sampleWorkId = sampleSuccess.item.id;
+    await ev(`document.querySelector('[data-ux="import-continue"]').click()`);
+    await wait(150);
+    check("继续导入重置到拖放空闲态并定位导入按钮", await ev(`Boolean(document.querySelector("#import-drop")) && document.activeElement?.id === "import-drop"`));
+
+    // txt import via drag/drop with 第X章 splitting
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const file = new File(["第一章 开端\\n\\n正文甲。\\n\\n第二章 发展\\n\\n正文乙。"], "测试文本.txt", { type: "text/plain" });
+      const dt = new DataTransfer(); dt.items.add(file);
+      box.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await wait(80);
+    const dragHighlight = await ev(`document.querySelector("#import-box").classList.contains("is-drag")`);
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const file = new File(["第一章 开端\\n\\n正文甲。\\n\\n第二章 发展\\n\\n正文乙。"], "测试文本.txt", { type: "text/plain" });
+      const dt = new DataTransfer(); dt.items.add(file);
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(`Boolean(document.querySelector(".import-state.ok")) && document.querySelector(".import-state.ok").textContent.includes("测试文本")`, 3000, "txt import success");
+    const txtImport = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "测试文本");
+      const drafts = JSON.parse(localStorage.getItem("inkstone.project." + item.id + ".white-drafts") || "{}");
+      return { chapters: item.chapters.map((c) => c.title), count: item.chapters.length, draft1: drafts["1"], draft2: drafts["2"], active: document.querySelector("#work-name").textContent };
+    })()`);
+    check("txt 拖入导入：高亮反馈、按「第X章」分章、章节正文写入、不自动打开", dragHighlight && JSON.stringify(txtImport.chapters) === JSON.stringify(["开端", "发展"]) && txtImport.count === 2 && txtImport.draft1 === "　　正文甲。" && txtImport.draft2 === "　　正文乙。" && txtImport.active === "最后一班电梯", JSON.stringify({ dragHighlight, txtImport }));
+    await ev(`document.querySelector('[data-ux="import-continue"]').click()`);
+    await wait(120);
+    // unsupported / oversized / empty errors
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const dt = new DataTransfer(); dt.items.add(new File(["abc"], "稿件.pdf", { type: "application/pdf" }));
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(`Boolean(document.querySelector('.import-state[role="alert"]'))`, 2000, "unsupported error");
+    const errUnsupported = await ev(`document.querySelector('.import-state[role="alert"]').innerText.replace(/\\n/g, " ")`);
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(20 * 1024 * 1024 + 1)], "超大.txt", { type: "text/plain" }));
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await wait(150);
+    const errOver = await ev(`document.querySelector('.import-state[role="alert"]')?.innerText.replace(/\\n/g, " ")`);
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const dt = new DataTransfer(); dt.items.add(new File([""], "空文件.md", { type: "text/markdown" }));
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(`document.querySelector('.import-state[role="alert"]')?.textContent.includes("没有可导入")`, 2500, "empty error");
+    const errEmpty = await ev(`document.querySelector('.import-state[role="alert"]')?.innerText.replace(/\\n/g, " ")`);
+    const errorActions = await ev(`Array.from(document.querySelectorAll(".import-actions button")).map((b) => b.textContent.trim())`);
+    check("导入异常态：不支持格式 / 超过 20 MB / 空文本，提供重新选择与示例稿件", errUnsupported.includes("不支持的文件格式") && errOver?.includes("超过 20 MB") && errEmpty?.includes("没有可导入的文本") && errorActions.join(",") === "重新选择,使用示例稿件", JSON.stringify({ errUnsupported, errOver, errEmpty, errorActions }));
+
+    // real docx via browser zip/xml extraction fallback (Tauri path covered by cargo tests)
+    await ev(`(() => {
+      const xml = '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>第一段：docx 真实解析。</w:t></w:r></w:p><w:p><w:r><w:t>第二段：zip &amp; xml。</w:t></w:r></w:p></w:body></w:document>';
+      const name = new TextEncoder().encode("word/document.xml");
+      const content = new TextEncoder().encode(xml);
+      const parts = []; let offset = 0;
+      const u16 = (v) => [v & 255, (v >> 8) & 255];
+      const u32 = (v) => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255];
+      const push = (arr) => parts.push(new Uint8Array(arr));
+      // local file header (stored)
+      push([0x50,0x4b,0x03,0x04, ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(content.length), ...u32(content.length), ...u16(name.length), ...u16(0)]);
+      push(name); push(content);
+      offset = 30 + name.length + content.length;
+      const central = [];
+      central.push(...[0x50,0x4b,0x01,0x02, ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(content.length), ...u32(content.length), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+      const centralBytes = new Uint8Array([...central, ...Array.from(name)]);
+      const eocd = new Uint8Array([0x50,0x4b,0x05,0x06, ...u16(0), ...u16(0), ...u16(1), ...u16(1), ...u32(centralBytes.length), ...u32(offset), ...u16(0)]);
+      const all = [...parts.map((p) => Array.from(p)), Array.from(centralBytes), Array.from(eocd)];
+      const bytes = new Uint8Array(all.flat());
+      const box = document.querySelector("#import-box");
+      const dt = new DataTransfer(); dt.items.add(new File([bytes], "真实文档.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(`Boolean(document.querySelector(".import-state.ok")) && document.querySelector(".import-state.ok").textContent.includes("真实文档")`, 4000, "docx import success");
+    const docxImport = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "真实文档");
+      const drafts = JSON.parse(localStorage.getItem("inkstone.project." + item.id + ".white-drafts") || "{}");
+      return { chapters: item.chapters.length, draft: drafts["1"], active: document.querySelector("#work-name").textContent };
+    })()`);
+    check("真实 .docx 解析：zip + word/document.xml 段落与实体提取（浏览器回退路径）", docxImport.chapters === 1 && docxImport.draft?.includes("第一段：docx 真实解析。") && docxImport.draft.includes("第二段：zip & xml。") && docxImport.active === "最后一班电梯", JSON.stringify(docxImport));
+    await ev(`document.querySelector('[data-ux="import-continue"]').click()`);
+    await wait(120);
+
+    // markdown headings import -> open imported work (no auto open before)
+    await ev(`(() => {
+      const box = document.querySelector("#import-box");
+      const md = "# 书名测试\\n\\n## 第一章\\n\\n内容一\\n\\n## 第二章\\n\\n内容二";
+      const dt = new DataTransfer(); dt.items.add(new File([md], "稿件.md", { type: "text/markdown" }));
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await waitFor(`Boolean(document.querySelector(".import-state.ok")) && document.querySelector(".import-state.ok").textContent.includes("书名测试")`, 3000, "md import success");
+    const mdImport = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "书名测试");
+      return { chapters: item.chapters.map((c) => c.title), active: document.querySelector("#work-name").textContent, rows: document.querySelectorAll(".work-row").length };
+    })()`);
+    check("Markdown 导入：# 作为书名、## 分章、不自动打开", JSON.stringify(mdImport.chapters) === JSON.stringify(["第一章", "第二章"]) && mdImport.active === "最后一班电梯" && mdImport.rows === 7, JSON.stringify(mdImport));
+    await ev(`document.querySelector('[data-ux="import-open"]').click()`);
+    await wait(450);
+    const openedMd = await ev(`(() => ({ work: document.querySelector("#work-name").textContent, chapter: document.querySelector("#chapter-name").textContent, writer: document.querySelector("#writer").value }))()`);
+    check("导入成功后可选择「打开作品」切到第 1 章回到正文", openedMd.work === "书名测试" && openedMd.chapter === "第一章" && openedMd.writer.startsWith("　　内容一"), JSON.stringify(openedMd));
+    // imported work export notes disabled & version import snapshot
+    await cdp.combo(true, false, true, "x", "KeyX", 88);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-export[open]"))`, 3000, "export imported");
+    const exportNoNotes = await ev(`(() => ({ disabled: document.querySelector("#export-notes").disabled, label: document.querySelector("#export-notes-label").textContent, preview: document.querySelector("#export-preview").textContent }))()`);
+    check("导出浮层无批注时禁用作者手记并提示", exportNoNotes.disabled && exportNoNotes.label.includes("当前范围暂无批注") && exportNoNotes.preview.includes("## 第 1 章 第一章"), JSON.stringify(exportNoNotes));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(180);
+    await clickSelector(".history-link");
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "versions imported");
+    const importedVersion = await ev(`document.querySelector(".ver-item")?.innerText.replace(/\\n/g, " | ")`);
+    check("导入章节生成「导入时的文本」版本快照", importedVersion?.includes("导入时的文本"), importedVersion);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    // switch back to last-elevator
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works back after import");
+    await ev(`document.querySelector('[data-work="last-elevator"]').click()`);
+    await wait(450);
+
+    // row menu export for non-active work (no notes) & focus return to work button
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works row menu");
+    await wait(100);
+    const rowMenuOpen = await ev(`(() => { document.querySelector('[data-work-more="rooftop-library"]').click(); return true; })()`);
+    await wait(100);
+    const rowMenuInfo = await ev(`(() => ({ menu: document.querySelector(".row-menu")?.innerText.replace(/\\n/g, " "), expanded: document.querySelector('[data-work-more="rooftop-library"]').getAttribute("aria-expanded") }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    const rowMenuClosed = await ev(`(() => ({ menu: Boolean(document.querySelector(".row-menu")), worksOpen: Boolean(document.querySelector(".panel-dialog.mode-works")), focus: document.activeElement?.dataset?.workMore === "rooftop-library" }))()`);
+    await ev(`document.querySelector('[data-work-more="rooftop-library"]').click()`);
+    await wait(80);
+    await ev(`document.querySelector('[data-ux="work-export"]').click()`);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-export[open]"))`, 3000, "row export open");
+    await wait(100);
+    const rowExport = await ev(`(() => ({ modal: document.querySelector(".modal.mode-export").innerText.includes("《天台借书处》"), notesDisabled: document.querySelector("#export-notes").disabled, preview: document.querySelector("#export-preview").textContent.slice(0, 60), worksOpen: Boolean(document.querySelector(".panel-dialog.mode-works")) }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    const rowExportClosed = await ev(`(() => ({ modal: Boolean(document.querySelector("dialog.modal.mode-export[open]")), focusWork: document.activeElement?.classList.contains("work") }))()`);
+    check("作品行「…」菜单「导出 Markdown…」：非当前作品导出、Esc 先关行内菜单，关闭导出回左上作品按钮", rowMenuOpen && rowMenuInfo.menu?.includes("导出 Markdown…") && rowMenuInfo.expanded === "true" && !rowMenuClosed.menu && rowMenuClosed.worksOpen && rowMenuClosed.focus && rowExport.modal && rowExport.notesDisabled && rowExport.preview.includes("## 第 1 章 无人借阅") && !rowExport.worksOpen && !rowExportClosed.modal && rowExportClosed.focusWork, JSON.stringify({ rowMenuInfo, rowMenuClosed, rowExport, rowExportClosed }));
+
+    // ------------------------------------------------------------------
+    // 25. Narrow viewport (900x640): no horizontal overflow, overlays fit & scroll
+    // ------------------------------------------------------------------
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 640, deviceScaleFactor: 2, mobile: false });
+    await wait(250);
+    const narrowBase = await ev(`(() => ({ innerWidth, docScroll: document.documentElement.scrollWidth, appScroll: document.querySelector(".white-app").scrollWidth, appClient: document.querySelector(".white-app").clientWidth }))()`);
+    await cdp.combo(true, false, false, ",", "Comma", 188);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "narrow settings");
+    await wait(100);
+    const narrowSettings = await ev(`(() => { const r = document.querySelector("dialog.modal.mode-settings").getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, scrollable: document.querySelector(".modal-body").scrollHeight >= document.querySelector(".modal-body").clientHeight }; })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "narrow chars");
+    await wait(100);
+    const narrowDrawer = await ev(`(() => { const r = document.querySelector("dialog.drawer.mode-characters").getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width }; })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "h", "KeyH", 72);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "narrow versions");
+    await wait(100);
+    const narrowVersions = await ev(`(() => { const r = document.querySelector("dialog.modal.mode-versions").getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, bodyOverflow: getComputedStyle(document.querySelector(".modal-body")).overflowY }; })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    const fits = (r) => r.left >= 0 && r.top >= 0 && r.right <= 900 && r.bottom <= 640;
+    check("900×640 窄屏无横向溢出；设置/人物抽屉/版本浮层均在视口内并可内部滚动", narrowBase.docScroll <= narrowBase.innerWidth && narrowBase.appScroll <= narrowBase.appClient && fits(narrowSettings) && narrowSettings.scrollable && fits(narrowDrawer) && narrowDrawer.width <= 420 && fits(narrowVersions), JSON.stringify({ narrowBase, narrowSettings, narrowDrawer, narrowVersions }));
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await wait(250);
+
+    // ------------------------------------------------------------------
+    // 26. Reopen persistence: works/characters/storylines/versions/sessions/settings/model config
+    // ------------------------------------------------------------------
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+    const beforeFinalReload = await ev(`(() => ({
+      sessionStartedAt: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.active-writing-session") || "{}").startedAt,
+      sessions: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.writing-sessions") || "[]").length,
+      chars: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.characters") || "[]").length,
+      stories: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.storylines") || "[]").length,
+      versions: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").length,
+      settings: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.settings") || "{}"),
+      modelRaw: localStorage.getItem("inkstone.model-config") || "",
+    }))()`);
+    await reload();
+    await wait(300);
+    const afterFinalReload = await ev(`(() => ({
+      work: document.querySelector("#work-name").textContent,
+      chapter: document.querySelector("#chapter-name").textContent,
+      sessionStartedAt: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.active-writing-session") || "{}").startedAt,
+      sessions: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.writing-sessions") || "[]").length,
+      chars: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.characters") || "[]").length,
+      stories: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.storylines") || "[]").length,
+      versions: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]").length,
+      settings: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.settings") || "{}"),
+      projects: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").map((p) => p.title),
+      modelRaw: localStorage.getItem("inkstone.model-config") || "",
+    }))()`);
+    check("重开持久化：作品列表/导入作品、人物、故事线、版本、会话计时、写作设置与模型配置保留且无明文 Key", afterFinalReload.work === "最后一班电梯" && afterFinalReload.chapter === "有人代签" && afterFinalReload.sessionStartedAt === beforeFinalReload.sessionStartedAt && afterFinalReload.sessions === beforeFinalReload.sessions && afterFinalReload.chars === 6 && afterFinalReload.stories === 5 && afterFinalReload.versions === beforeFinalReload.versions && afterFinalReload.settings.autoSave === true && afterFinalReload.settings.autoRecap === true && afterFinalReload.settings.focusHideOverlays === true && afterFinalReload.projects.length === 7 && afterFinalReload.projects.includes("新测试作品") && afterFinalReload.projects.includes("雨夜归舟") && afterFinalReload.projects.includes("书名测试") && !afterFinalReload.modelRaw.includes("sk-ui-secret") && JSON.parse(afterFinalReload.modelRaw).apiKey === "", JSON.stringify({ after: { work: afterFinalReload.work, chapter: afterFinalReload.chapter, sessions: afterFinalReload.sessions, settings: afterFinalReload.settings, projects: afterFinalReload.projects, apiKey: JSON.parse(afterFinalReload.modelRaw).apiKey, secret: afterFinalReload.modelRaw.includes("sk-ui-secret") }, before: { sessions: beforeFinalReload.sessions, versions: beforeFinalReload.versions, settings: beforeFinalReload.settings } }));
+    // verify persisted edited character/storyline/session visible after reload
+    await cdp.combo(true, false, true, "c", "KeyC", 67);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-characters[open]"))`, 3000, "chars after reload");
+    await wait(100);
+    const charAfterReload = await ev(`document.querySelector('[data-char-open="c-xiawen"]')?.innerText.replace(/\\n/g, " ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "l", "KeyL", 76);
+    await waitFor(`Boolean(document.querySelector("dialog.drawer.mode-storylines[open]"))`, 3000, "stories after reload");
+    await wait(100);
+    const storyAfterReload = await ev(`(() => ({ summary: document.querySelector(".story-summary")?.textContent, hasNew: document.body.innerText.includes("测试故事线"), cardStatus: document.querySelector('[data-story-status="sl-elevator"]')?.innerText.trim() }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await cdp.combo(true, false, true, "t", "KeyT", 84);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-sessions[open]"))`, 3000, "sessions after reload");
+    await wait(100);
+    const sessionsAfterReload = await ev(`(() => ({ rows: document.querySelectorAll(".modal.mode-sessions .session-row").length, live: document.querySelector("#session-live")?.textContent }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    // global model config shared across works after reload
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works global model switch");
+    await ev(`document.querySelector('[data-work="rooftop-library"]').click()`);
+    await wait(450);
+    await cdp.combo(true, false, false, ",", "Comma", 188);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings global model");
+    await wait(120);
+    const globalModel = await ev(`(() => ({ work: document.querySelector("#work-name").textContent, provider: document.querySelector("#model-provider").value, model: document.querySelector("#model-name").value, baseUrl: document.querySelector("#model-url").value }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(180);
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works global back");
+    await ev(`document.querySelector('[data-work="last-elevator"]').click()`);
+    await wait(450);
+    check("模型配置全局共享：切换作品后设置面板展示同一份配置", globalModel.work === "天台借书处" && globalModel.provider === "openai-compatible" && globalModel.model === "white-test-model" && globalModel.baseUrl === "http://127.0.0.1:4199/test-model", JSON.stringify(globalModel));
+
+    check("重开后人物手改、故事线状态/新增、会话记录仍可见", charAfterReload?.includes("主角·作者改") && charAfterReload.includes("作者亲自改写的夏闻简介") && storyAfterReload.hasNew && storyAfterReload.cardStatus?.includes("已回收") && storyAfterReload.summary.includes("共 5 条故事线") && sessionsAfterReload.rows >= 6, JSON.stringify({ charAfterReload: charAfterReload?.slice(0, 60), storyAfterReload, sessionsAfterReload }));
 
     // ------------------------------------------------------------------
     // 16b. Legacy project data under inkstone.* keys is preserved

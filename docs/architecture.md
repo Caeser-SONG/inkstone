@@ -1,50 +1,44 @@
 # 架构说明
 
-## 数据边界
+## 一页式纯白工作台
 
-`NovelProject` 是作品元数据和章节目录；正文以 `SavedChapter` 独立保存。桌面版启动时通过 `nativeStore.ts` 调用 Tauri 原生命令，将原有 WebView 数据一次性迁移到 SQLite。SQLite 位于 macOS 应用数据目录，使用 WAL 模式；`chapters` 表以 `(project_id, chapter_id)` 为主键，每次保存只更新当前章节，而不是重写整部作品。
+`src/App.tsx` 是唯一界面入口：默认写作页只保留正文、左上作品入口、右上三键（搜索 / 本章批注 / 专注）、底部章节导航与左下「更多」。其余能力通过互斥的 L1/L2 浮层呈现：
 
-运行时会保留一份内存缓存供 React 同步读取，但数据库才是持久化主副本。每次保存还会写入 `~/Documents/墨舟作品/<作品ID>/chapters/0001.md` 这样的 Markdown 镜像，并在同目录 `backups/` 中保留每章最近 20 份版本。旧 `localStorage` 不会被自动删除，避免迁移失败时丢失数据。
+- 非模态轻浮层：更多菜单、作品行内菜单、前情卡、本章变化面板、搜索/批注/章节目录/作品面板。
+- 原生模态 `<dialog>`：导出、版本历史、码字会话、设置，以及人物、故事线右侧抽屉；打开新浮层会先关闭既有面板/菜单/前情/变化提醒，进入专注会收起新浮层与入口。
+- 所有浮层关闭后焦点归还触发入口（无触发控件则回正文），焦点可见统一 2px 焦点环，`prefers-reduced-motion` 关闭动效。
 
-## 正文导入
+## 数据边界与存储
 
-顶栏导入入口接受 `.txt`、`.md`、`.doc` 和 `.docx`。纯文本文件在 WebView 中本地读取；Word 文件的二进制内容只暂存到系统临时目录，交由 macOS `textutil` 转成纯文本后立即删除临时文件。解析结果先在界面预览，用户明确选择“替换当前正文”或“追加到末尾”才会改动编辑器；之后仍需用户点击保存才会写入章节版本。
+`NovelProject` 是作品元数据和章节目录；正文以 `SavedChapter` 独立保存。桌面版启动时通过 `nativeStore.ts` 调用 Tauri 命令把 WebView 数据迁移到本机 SQLite（`inkstone.sqlite3`，WAL 模式），`chapters` 表按 `(project_id, chapter_id)` 存储并在每次保存时写入 `~/Documents/墨舟作品/<作品ID>/chapters/` Markdown 镜像与备份。
 
-## Agent 流程
+工作台新增数据统一使用 `inkstone.project.<projectId>.<suffix>`：
 
-1. 作者点击保存，正文进入该作品的已保存章节集合。
-2. `runStoryAgent` 根据保存触发、手动触发或定时触发调用 `analyzeSavedChapters`。
-3. `storyAgent.ts` 要求模型只从已保存章节提取摘要、节拍、人物、关系和提醒，并验证返回 JSON 的结构。
-4. 洞察面板、关系图、故事线和人物工作区读取同一份 `StoryAnalysis`。
+- `.white-drafts` / `.white-notes` / `.writing-position` / `.serial-handoff`：草稿、批注、落笔点与变化确认。
+- `.characters` / `.storylines`：人物与故事线（含 `authorEdited` / `authorFields`）。
+- `.settings`：写作选项 `autoSave / focusHideOverlays / autoRecap`。
+- `.chapter.<chapterId>.history` 与 `.version-history`：每章版本历史及兼容汇总。
+- `.writing-sessions` / `.active-writing-session`：码字会话记录与当日会话状态。
+- `.character-conflicts` / `.storyline-conflicts`：Agent 抽取与作者手改冲突提示。
 
-写作搭档同样只接收已保存章节和故事分析，不读取尚未保存的草稿。
+## 人物/故事线作者优先合并
 
-## Pi Agent 与分层记忆
+`services/authorPriority.ts` 提供纯合并函数：作者编辑后记录 `authorEdited: true` 与 `authorFields`，Agent 候选只能补空字段或新增条目，不能覆盖作者手改字段；与作者字段冲突时保留作者版本并生成可见冲突记录。`services/workbenchData.ts` 暴露 `applyAgentCharacterCandidates` / `applyAgentStorylineCandidates` / `applyStoryAnalysisPeople` 适配入口，把合并结果与冲突写入本机；没有 Agent/StoryAnalysis 结果时不伪造抽取。
 
-`services/piAgent.ts` 是所有模型请求的统一运行时。它使用 `@earendil-works/pi-agent-core` 的 `Agent`，通过 Pi 的 OpenAI Completions 适配器连接用户配置的模型，并提供 `read_story_memory` 工具。Agent 每轮保留最近 12 条会话消息，避免长期对话无限增长。
+## 模型配置与系统钥匙串
 
-写作搭档与续写会调用 `services/memory.ts` 生成三层有界上下文：
+- 全局模型字段保存在 `inkstone.model-config`（apiKey 恒为空字符串）。
+- `src-tauri/src/keychain.rs` 封装 `save_model_api_key` / `read_model_api_key` / `model_api_key_status` / `delete_model_api_key`，通过 macOS `security` CLI 写入系统钥匙串：服务 `com.inkstone.studio.api-key`，账户 `model-config`。
+- `src/services/keychain.ts` 在非 Tauri 浏览器预览中使用内存桩；旧版本明文 `apiKey` 由 `migrateModelSecrets` 迁移到钥匙串/内存桩并从配置中清除。
+- `src-tauri/src/model_probe.rs` 与 `services/modelConfig.ts` 实现真实 GET `/models` 连接测试（带认证头），缺字段/HTTP 错误/不可达均返回可读结果。
 
-1. 长期层：作品名、故事摘要和一致性提醒。
-2. 工作层：人物状态、故事节点和已启用 Skill。
-3. 检索层：根据当前问题排序的最多 3 章已保存正文（每章最多 1,800 字）和最多 2 条资料库摘录（每条最多 700 字）。
+## 导入导出与文档解析
 
-这三层同时作为系统上下文及 Agent 可调用的只读记忆工具。故事整理仍以所有已保存章节为事实来源，以便它能更新长期层，而不是把旧摘要当成唯一事实。
+- `services/importWorks.ts`：txt/md 真实读取；docx 在 Tauri 下调用 `extract_word_text`（`src-tauri/src/docx.rs` 解析 zip 中央目录、解压 `word/document.xml`、保留段落与 XML 实体，附 Rust 单元测试），浏览器预览用等价 zip/XML 回退解析；`.doc` 在 macOS 下交给 `textutil`。章节切分顺序为 Markdown `#`/`##` → 纯文本「第X章」行 → 约 900 字段落聚合；每章写入「导入时的文本」版本快照。
+- `services/exportWorks.ts`：构建 Markdown 纯函数，默认包含标题/章节名、默认不附作者手记；复制使用 Clipboard API 并回退 `execCommand`，下载使用 Blob 链接。
+- `services/versionService.ts`：生成唯一版本、手动保存去重、恢复前自动备份与撤销移除。
+- `services/sessions.ts`：按作品维护当日会话基线、已挣字数与 7 天柱状数据。
 
-## Skills
+## AI 与变化确认
 
-`services/skills.ts` 提供内置写作 Skills；`SkillManager.tsx` 管理启停与 JSON 导入。用户导入的 Skill 和对内置 Skill 的启停覆盖都通过 `storage.ts` 按作品 ID 保存。请求运行前只有启用的 Skill 会进入 Agent 指令。
-
-## 公开网络搜索
-
-`src-tauri/src/lib.rs` 中的 `web_search` 命令通过 macOS 自带 `curl` 获取公开搜索结果页，并只返回搜索结果卡片的标题、链接和摘要。`services/webSearch.ts` 是前端调用入口：资料库展示结果并可一键收藏；`piAgent.ts` 则把同一入口提供为 Pi 的 `web_search` 工具。该工具不打开结果页、不下载文本，也不返回小说全文。
-
-## 模型适配
-
-`services/model.ts` 是业务层入口；续写、故事 Agent 与写作搭档都共享 Pi 适配层，避免在组件里直接拼接 HTTP 请求。
-
-## 已知发布边界
-
-- API Key 当前仍保存在本机 SQLite 条目中；生产分发前应迁移到 macOS Keychain。
-- 当前已具备 SQLite 主存储、章节级写入和 Markdown 自动镜像；全文检索与向量检索仍是后续能力。
-- 生产版应将密钥保管和模型请求移入 Tauri Rust 层。
+`services/piAgent.ts` 是模型请求统一运行时（Pi Agent Core + OpenAI Completions 适配器），`services/memory.ts` 构建长期/工作/检索三层有界上下文，工作层通过 `confirmedStoryFacts` 读取「本章变化待确认」中已确认的故事记忆。模型提取 `analyzeChapterChange` 与本地确定性差异示例均通过 `analyzeSaveReport` 的提取器入口接入；未配置模型时明确标注本地示例而非伪造 AI 调用。
