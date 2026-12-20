@@ -72,6 +72,6 @@ export type TypographySettings = {
   fontFamily: TypographyFont;
 };
 
-export type WorkbenchModal = "" | "export" | "versions" | "sessions" | "characters" | "storylines" | "settings" | "typography";
+export type WorkbenchModal = "" | "export" | "versions" | "sessions" | "characters" | "storylines" | "settings";
 
 export type ImportPhase = "idle" | "parsing" | "success" | "error";

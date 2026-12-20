@@ -1,0 +1,939 @@
+/*
+ * 墨舟 · 纯白版第四轮 · 示例组件样式（非生产代码，未接入 src/）
+ *
+ * 用途：与 design/round4-components.tsx 配套，给工程师对照实现第四轮新增 / 修改的 UI。
+ * 对应设计说明：docs/white-ui-round4.md 第 3、4、6、7 节；原型：design/round4.html。
+ * 约定：
+ *   - 只写第四轮新增 / 修改的类；基于 src/white.css 的纯白 token，不新增颜色、不改主题；
+ *   - 每个 token 都写 var(--x, fallback) 回退；
+ *   - 颜色纪律：强调蓝只用于「＋」图标、滑块已选段、选中项文字 / 描边、主按钮、自绘光标与当前章。
+ */
+
+/* ============================================================
+ * 1. 右上主操作胶囊（方案 A）：「＋ 新建作品」｜分隔线｜搜索｜批注｜专注
+ * ============================================================ */
+.white-app .top-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.white-app .tools {
+  height: 52px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 26px;
+  flex: none;
+}
+
+.white-app .tools .tool {
+  width: 39px;
+  height: 39px;
+  border-radius: 50%;
+}
+
+.white-app .tools .tool .badge {
+  right: 4px;
+  top: 4px;
+  border-color: var(--dot-ring, #ffffff);
+  background: var(--accent, #0066cc);
+  color: var(--on-primary, #ffffff);
+}
+
+.white-app .new-work-seg {
+  height: 39px;
+  min-width: 140px;
+  padding: 0 14px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink, #1d1d1f);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.005em;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, transform 0.16s, box-shadow 0.16s;
+}
+
+.white-app .new-work-seg .i {
+  width: 14px;
+  height: 14px;
+  color: var(--accent, #0066cc);
+}
+
+.white-app .new-work-seg:hover,
+.white-app .new-work-seg[aria-expanded="true"] {
+  background: var(--work-hover, #f3f3f5);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .new-work-seg:active {
+  transform: scale(0.97);
+}
+
+.white-app .new-work-seg:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .tools-sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--edge, #d3d3d8);
+  pointer-events: none;
+}
+
+/* 方案 B（仅评审对照，生产不启用）：左上作品切换右侧独立玻璃胶囊 */
+.white-app .new-work-pill-b {
+  height: 52px;
+  padding: 0 18px 0 14px;
+  border-radius: 26px;
+  background: var(--glass, #ffffff);
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: var(--float, 0 3px 13px rgba(22, 22, 22, 0.09), 0 1px 3px rgba(22, 22, 22, 0.06));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink, #1d1d1f);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, transform 0.16s, box-shadow 0.16s;
+}
+
+.white-app .new-work-pill-b .i {
+  width: 14px;
+  height: 14px;
+  color: var(--accent, #0066cc);
+}
+
+.white-app .new-work-pill-b:hover,
+.white-app .new-work-pill-b[aria-expanded="true"] {
+  background: var(--work-hover, #f3f3f5);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .new-work-pill-b:active {
+  transform: scale(0.97);
+}
+
+.white-app .new-work-pill-b:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+/* ============================================================
+ * 2. 新建作品浮层（324px，锚定在胶囊下方；不跳页、不遮罩）
+ * ============================================================ */
+.white-app .new-work-popover {
+  position: fixed;
+  z-index: 21;
+  width: min(324px, calc(100vw - 24px));
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: var(--float, 0 3px 13px rgba(22, 22, 22, 0.09), 0 1px 3px rgba(22, 22, 22, 0.06));
+  color: var(--ink, #1d1d1f);
+  animation: r4-white-in 0.18s ease-out;
+}
+
+.white-app .nw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 7px 2px;
+}
+
+.white-app .nw-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 695;
+  letter-spacing: -0.01em;
+}
+
+.white-app .nw-close {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  color: var(--muted, #56565c);
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.white-app .nw-close:hover {
+  background: var(--hover, #eeeef0);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .nw-close:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .nw-close .i {
+  width: 12px;
+  height: 12px;
+}
+
+.white-app .nw-label {
+  display: block;
+  margin: 0 0 5px 1px;
+  color: var(--emphasis, #3b3b40);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.white-app .nw-input {
+  display: block;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: var(--field, #f2f2f4);
+  color: var(--ink, #1d1d1f);
+  font-size: 13.5px;
+  outline: none;
+  box-shadow: none;
+  transition: background 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.white-app .nw-input::placeholder {
+  color: var(--muted, #56565c);
+  opacity: 1;
+}
+
+.white-app .nw-input:focus-visible {
+  background: var(--panel, #ffffff);
+  border-color: var(--edge, #d3d3d8);
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .nw-field.has-error .nw-input {
+  border-color: color-mix(in srgb, var(--accent, #0066cc) 45%, var(--edge, #d3d3d8));
+  background: var(--panel, #ffffff);
+}
+
+.white-app .nw-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 7px 2px 0;
+  color: var(--ink, #1d1d1f);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.white-app .nw-error .i {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--accent, #0066cc);
+}
+
+.white-app .nw-actions {
+  margin-top: 12px;
+}
+
+.white-app .nw-submit {
+  width: 100%;
+  height: 36px;
+}
+
+.white-app .nw-import {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 4px auto 0;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted, #56565c);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.white-app .nw-import .i {
+  width: 13px;
+  height: 13px;
+}
+
+.white-app .nw-import:hover {
+  background: var(--work-hover, #f3f3f5);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .nw-import:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .nw-hint {
+  margin: 6px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--edge, #d3d3d8) 65%, transparent);
+  color: var(--muted, #56565c);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+@keyframes r4-white-in {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* ============================================================
+ * 3. 纸页 .sheet（第 3 轮方案沿用）
+ * ============================================================ */
+.white-app .manuscript {
+  width: min(100%, calc(var(--manuscript-width, 696px) + 128px));
+  margin: 0 auto;
+}
+
+.white-app .sheet {
+  width: 100%;
+  min-height: min(78vh, 860px);
+  padding: 52px 64px 96px;
+  border-radius: 28px;
+  background: var(--canvas, #ffffff);
+  /* 1px 极淡描边用 inset 环实现，不占内容宽度（正文列严格等于 --manuscript-width） */
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--edge, #d3d3d8) 55%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 14px 36px rgba(0, 0, 0, 0.045);
+  transition: box-shadow 0.22s ease;
+}
+
+.white-app .sheet:focus-within {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--edge, #d3d3d8) 55%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.035),
+    0 18px 44px rgba(0, 0, 0, 0.06);
+}
+
+.white-app.focus .sheet,
+.white-app.focus .sheet:focus-within {
+  box-shadow: none !important;
+  transition: none;
+}
+
+/* ============================================================
+ * 4. 「＋ 新章」胶囊 + 1px×16px 分隔线（第 3 轮方案沿用）
+ * ============================================================ */
+.white-app .add-chapter-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--edge, #d3d3d8);
+  pointer-events: none;
+}
+
+.white-app .add-chapter-pill {
+  flex: none;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  position: relative;
+  z-index: 1;
+  color: var(--muted, #56565c);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, transform 0.16s, box-shadow 0.16s;
+}
+
+.white-app .add-chapter-pill .i {
+  width: 13px;
+  height: 13px;
+}
+
+.white-app .add-chapter-pill:hover,
+.white-app .add-chapter-pill[aria-expanded="true"] {
+  background: var(--hover, #eeeef0);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .add-chapter-pill:active {
+  transform: scale(0.96);
+}
+
+.white-app .add-chapter-pill:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+/* 底栏容器（.deck）声明 container-type: inline-size 后，窄容器只保留图标 */
+@container (max-width: 420px) {
+  .white-app .add-chapter-label {
+    display: none;
+  }
+  .white-app .add-chapter-pill {
+    padding: 0;
+    width: 30px;
+    justify-content: center;
+    gap: 0;
+  }
+}
+
+/* ============================================================
+ * 5. 自绘光标 .caret（正文 2px × 1.2em；标题 .title-caret 3px × 1.08em）
+ *    尺寸 left / top / height 由 CaretOverlay 内联写入
+ * ============================================================ */
+.white-app .caret {
+  position: fixed;
+  z-index: 5;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent, #0066cc);
+  pointer-events: none;
+  animation: r4-caret-blink 1.06s infinite;
+  will-change: opacity;
+}
+
+.white-app .caret.is-solid {
+  animation: none;
+  opacity: 1;
+}
+
+.white-app .caret.title-caret {
+  width: 3px;
+  border-radius: 1.5px;
+}
+
+@keyframes r4-caret-blink {
+  0%,
+  54.9% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ============================================================
+ * 6. Aa 排版浮钮 + 320px 排版浮层（滑块 + 横向滚动选择器）
+ * ============================================================ */
+.white-app .type-anchor {
+  position: fixed;
+  z-index: 9;
+  top: calc(38vh - 18px);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--glass, #ffffff);
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: var(--float, 0 3px 13px rgba(22, 22, 22, 0.09), 0 1px 3px rgba(22, 22, 22, 0.06));
+  color: var(--muted, #56565c);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s, box-shadow 0.18s, transform 0.18s, opacity 0.18s;
+}
+
+.white-app .type-anchor:hover,
+.white-app .type-anchor:focus-visible {
+  color: var(--emphasis, #3b3b40);
+  background: var(--panel, #ffffff);
+}
+
+.white-app .type-anchor:focus-visible,
+.white-app .type-anchor[aria-expanded="true"] {
+  outline: 0;
+  color: var(--emphasis, #3b3b40);
+  background: var(--panel, #ffffff);
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .type-anchor:active {
+  transform: scale(0.95);
+}
+
+.white-app .type-popover {
+  position: fixed;
+  z-index: 20;
+  width: min(320px, calc(100vw - 24px));
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: var(--float, 0 3px 13px rgba(22, 22, 22, 0.09), 0 1px 3px rgba(22, 22, 22, 0.06));
+  color: var(--ink, #1d1d1f);
+  animation: r4-white-in 0.18s ease-out;
+}
+
+.white-app .type-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 10px 2px;
+}
+
+.white-app .type-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 695;
+  letter-spacing: -0.01em;
+}
+
+.white-app .type-close {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  color: var(--muted, #56565c);
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.white-app .type-close:hover {
+  background: var(--hover, #eeeef0);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .type-close:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .type-close .i {
+  width: 12px;
+  height: 12px;
+}
+
+.white-app .type-field {
+  margin-top: 14px;
+}
+
+.white-app .type-field:first-of-type {
+  margin-top: 0;
+}
+
+.white-app .type-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  margin-bottom: 7px;
+}
+
+.white-app .type-label {
+  color: var(--emphasis, #3b3b40);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.white-app .type-value {
+  color: var(--ink, #1d1d1f);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- 滑块：每行字数 / 字号（连续量） ---- */
+.white-app .type-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  touch-action: none;
+}
+
+.white-app .type-step {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover, #eeeef0);
+  color: var(--emphasis, #3b3b40);
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, transform 0.16s, box-shadow 0.16s, opacity 0.16s;
+}
+
+.white-app .type-step .i {
+  width: 13px;
+  height: 13px;
+}
+
+.white-app .type-step:hover {
+  background: var(--tint, #ededf0);
+}
+
+.white-app .type-step:active {
+  transform: scale(0.94);
+}
+
+.white-app .type-step:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .type-step:disabled {
+  opacity: 0.36;
+  cursor: default;
+  pointer-events: none;
+}
+
+.white-app .type-slider {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  --p: 0;
+}
+
+.white-app .type-rail,
+.white-app .type-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 4px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.white-app .type-rail {
+  right: 0;
+  background: var(--edge, #d3d3d8);
+}
+
+.white-app .type-fill {
+  width: calc(8px + (100% - 16px) * var(--p, 0));
+  background: var(--accent, #0066cc);
+}
+
+.white-app .type-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+  outline: none;
+  box-shadow: none !important;
+}
+
+.white-app .type-range::-webkit-slider-runnable-track {
+  height: 24px;
+  background: transparent;
+  border: 0;
+}
+
+.white-app .type-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: 0 1px 3px rgba(22, 22, 22, 0.16);
+  transition: transform 0.16s, box-shadow 0.16s;
+}
+
+.white-app .type-range:hover::-webkit-slider-thumb,
+.white-app .type-range:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow: var(--ring, 0 0 0 2px #62626b), 0 1px 3px rgba(22, 22, 22, 0.16);
+}
+
+.white-app .type-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: var(--ring, 0 0 0 2px #62626b), 0 1px 3px rgba(22, 22, 22, 0.16);
+}
+
+.white-app .type-range::-moz-range-track {
+  height: 24px;
+  background: transparent;
+  border: 0;
+}
+
+.white-app .type-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid var(--edge, #d3d3d8);
+  box-shadow: 0 1px 3px rgba(22, 22, 22, 0.16);
+}
+
+.white-app .type-range:hover::-moz-range-thumb,
+.white-app .type-range:active::-moz-range-thumb,
+.white-app .type-range:focus-visible::-moz-range-thumb {
+  transform: scale(1.15);
+  box-shadow: var(--ring, 0 0 0 2px #62626b), 0 1px 3px rgba(22, 22, 22, 0.16);
+}
+
+.white-app .type-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  padding: 0 2px;
+  color: var(--muted, #56565c);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* ---- 横向滚动选择器：行距（3 档）/ 字体（4 档） ---- */
+.white-app .type-pick {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 2px;
+  padding: 2px;
+  margin: -2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+}
+
+.white-app .type-pick::-webkit-scrollbar {
+  display: none;
+}
+
+.white-app .type-pick-item {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  scroll-snap-align: start;
+  border-radius: 14px;
+  border: 1px solid var(--edge, #d3d3d8);
+  background: #ffffff;
+  color: var(--emphasis, #3b3b40);
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s, transform 0.16s;
+}
+
+.white-app .type-pick-item:hover {
+  background: var(--work-hover, #f3f3f5);
+}
+
+.white-app .type-pick-item:active {
+  transform: scale(0.97);
+}
+
+.white-app .type-pick-item:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .type-pick-item[aria-checked="true"] {
+  background: var(--tint, #ededf0);
+  border-color: color-mix(in srgb, var(--accent, #0066cc) 45%, var(--edge, #d3d3d8));
+  color: var(--accent, #0066cc);
+}
+
+.white-app .type-pick-item.is-lh {
+  width: 88px;
+  height: 46px;
+  gap: 2px;
+}
+
+.white-app .type-pick-item.is-font {
+  width: 72px;
+  height: 62px;
+  gap: 4px;
+}
+
+.white-app .pick-name {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.white-app .type-pick-item.is-font .pick-name {
+  font-size: 11px;
+}
+
+.white-app .pick-note {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted, #56565c);
+  font-variant-numeric: tabular-nums;
+}
+
+.white-app .pick-glyph {
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 500;
+}
+
+.white-app .type-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--edge, #d3d3d8) 65%, transparent);
+}
+
+.white-app .type-reset {
+  padding: 5px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted, #56565c);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.white-app .type-reset:hover {
+  background: var(--work-hover, #f3f3f5);
+  color: var(--emphasis, #3b3b40);
+}
+
+.white-app .type-reset:focus-visible {
+  outline: 0;
+  box-shadow: var(--ring, 0 0 0 2px #62626b);
+}
+
+.white-app .type-saved {
+  color: var(--muted, #56565c);
+  font-size: 11px;
+}
+
+/* ============================================================
+ * 7. 专注态 / 窄窗 / reduced-motion（本轮修改）
+ * ============================================================ */
+.white-app.focus .new-work-seg,
+.white-app.focus .tools-sep,
+.white-app.focus .new-work-pill-b,
+.white-app.focus .new-work-popover,
+.white-app.focus .type-anchor,
+.white-app.focus .type-popover {
+  display: none !important;
+}
+
+@media (max-width: 1000px) {
+  .white-app .manuscript {
+    width: min(100%, calc(var(--manuscript-width, 696px) + 56px));
+  }
+  .white-app .sheet {
+    padding: 36px 28px 92px;
+    border-radius: 22px;
+  }
+  .white-app .type-anchor {
+    right: 10px;
+    left: auto;
+  }
+}
+
+/* 极窄窗：新建作品主段收为 39px 图标按钮 + aria-label */
+@media (max-width: 640px) {
+  .white-app .new-work-seg {
+    min-width: 0;
+    width: 39px;
+    padding: 0;
+    gap: 0;
+  }
+  .white-app .new-work-seg .new-work-label {
+    display: none;
+  }
+  .white-app .tools-sep {
+    display: none;
+  }
+  .white-app .new-work-pill-b {
+    padding: 0 12px;
+  }
+  .white-app .new-work-pill-b .new-work-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .white-app .new-work-seg,
+  .white-app .new-work-pill-b,
+  .white-app .new-work-popover,
+  .white-app .nw-close,
+  .white-app .nw-input,
+  .white-app .nw-import,
+  .white-app .type-anchor,
+  .white-app .type-popover,
+  .white-app .type-close,
+  .white-app .type-step,
+  .white-app .type-reset,
+  .white-app .type-pick-item,
+  .white-app .type-range::-webkit-slider-thumb,
+  .white-app .type-range::-moz-range-thumb,
+  .white-app .add-chapter-pill,
+  .white-app .sheet {
+    animation: none !important;
+    transition: none !important;
+  }
+  .white-app .caret {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  .white-app .type-pick {
+    scroll-behavior: auto !important;
+  }
+}

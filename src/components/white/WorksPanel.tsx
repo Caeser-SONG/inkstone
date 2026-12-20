@@ -51,6 +51,7 @@ export function WorksPanel({
   const [importMessage, setImportMessage] = useState("");
   const [importedId, setImportedId] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [importFocus, setImportFocus] = useState(false);
   const tokenRef = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -62,7 +63,10 @@ export function WorksPanel({
   };
 
   useEffect(() => {
-    if (focusImportSignal && focusImportSignal > 0) focusSelector("#import-drop");
+    if (focusImportSignal && focusImportSignal > 0) {
+      setImportFocus(true);
+      focusSelector("#import-drop");
+    }
   }, [focusImportSignal]);
 
   useEffect(() => {
@@ -387,8 +391,11 @@ export function WorksPanel({
           </p>
         )}
         <div
-          className={`import-box ${dragOver ? "is-drag" : ""}`}
+          className={`import-box ${dragOver ? "is-drag" : ""}${importFocus ? " is-focus" : ""}`}
           id="import-box"
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setImportFocus(false);
+          }}
           onDragOver={(event) => {
             if (phase === "parsing") return;
             if (!(event.target as Element).closest?.("#import-box")) return;
@@ -496,6 +503,7 @@ export function WorksPanel({
                 type="button"
                 data-ux="import-pick"
                 onClick={triggerPick}
+                onFocus={() => setImportFocus(true)}
               >
                 <span className="drop-ic">
                   <WhiteIcon name="upload" size={16} />

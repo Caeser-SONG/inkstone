@@ -2,14 +2,12 @@ import { useEffect, useRef, type RefObject } from "react";
 import { WhiteIcon, type WhiteIconName } from "./WhiteIcons";
 
 export type MoreAction =
-  | "new-work"
   | "export"
   | "import"
   | "versions"
   | "sessions"
   | "characters"
   | "storylines"
-  | "typography"
   | "settings";
 
 type Props = {
@@ -27,7 +25,6 @@ const groups: { label: string; items: { action: MoreAction; icon: WhiteIconName;
     items: [
       { action: "export", icon: "download", text: "导出 Markdown…", kbd: "⌘⇧X", ux: "menu-export" },
       { action: "import", icon: "upload", text: "导入作品…", kbd: "⌘⇧O", ux: "menu-import" },
-      { action: "new-work", icon: "add", text: "新建作品…", kbd: "", ux: "menu-new-work" },
     ],
   },
   {
@@ -37,7 +34,6 @@ const groups: { label: string; items: { action: MoreAction; icon: WhiteIconName;
       { action: "sessions", icon: "chart", text: "码字会话", kbd: "⌘⇧T", ux: "menu-sessions" },
       { action: "characters", icon: "people", text: "人物", kbd: "⌘⇧C", ux: "menu-characters" },
       { action: "storylines", icon: "route", text: "故事线", kbd: "⌘⇧L", ux: "menu-storylines" },
-      { action: "typography", icon: "paragraph", text: "排版…", kbd: "⌘⇧P", ux: "menu-typography" },
     ],
   },
   {

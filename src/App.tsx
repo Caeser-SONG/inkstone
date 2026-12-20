@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,15 +13,17 @@ import {
   type RefObject,
 } from "react";
 import { initialDraft } from "./data/demo";
+import { CaretOverlay } from "./components/white/CaretOverlay";
 import { ChangePanel } from "./components/white/ChangePanel";
 import { CharactersDrawer } from "./components/white/CharactersDrawer";
 import { ExportModal } from "./components/white/ExportModal";
 import { HandoffPanel, type HandoffEntry } from "./components/white/HandoffPanel";
 import { MoreMenu, type MoreAction } from "./components/white/MoreMenu";
+import { NewWorkPopover } from "./components/white/NewWorkPopover";
 import { SessionsModal } from "./components/white/SessionsModal";
 import { SettingsModal } from "./components/white/SettingsModal";
 import { StorylinesDrawer } from "./components/white/StorylinesDrawer";
-import { TypographyModal } from "./components/white/TypographyModal";
+import { TypographyPopover } from "./components/white/TypographyPopover";
 import { VersionsModal, type VersionUndo } from "./components/white/VersionsModal";
 import { WhiteIcon } from "./components/white/WhiteIcons";
 import { WorksPanel } from "./components/white/WorksPanel";
@@ -260,6 +263,18 @@ function App() {
   const [restoreTick, setRestoreTick] = useState(0);
   const [workbenchModal, setWorkbenchModal] = useState<WorkbenchModal>("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [typeOpen, setTypeOpen] = useState(false);
+  const [newWorkOpen, setNewWorkOpen] = useState(false);
+  const [anchorLeft, setAnchorLeft] = useState<number | null>(null);
+  const [bodyCaretReady, setBodyCaretReady] = useState(false);
+  const [titleCaretReady, setTitleCaretReady] = useState(false);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [titleFocused, setTitleFocused] = useState(false);
+  const [windowFocused, setWindowFocused] = useState(true);
+  const [composing, setComposing] = useState(false);
+  const [titleComposing, setTitleComposing] = useState(false);
+  const [titleEditTick, setTitleEditTick] = useState(0);
+  const [workToast, setWorkToast] = useState("");
   const [moreFocusHold, setMoreFocusHold] = useState(false);
   const [worksFocusSignal, setWorksFocusSignal] = useState(0);
   const [worksFocusNewSignal, setWorksFocusNewSignal] = useState(0);
@@ -281,7 +296,12 @@ function App() {
   const [modelConfigured, setModelConfigured] = useState(false);
 
   const viewportRef = useRef<HTMLElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const typeAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const newWorkButtonRef = useRef<HTMLButtonElement | null>(null);
+  const toolsRef = useRef<HTMLDivElement | null>(null);
+  const workToastTimerRef = useRef(0);
   const deckRef = useRef<HTMLElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -310,6 +330,10 @@ function App() {
   workbenchModalRef.current = workbenchModal;
   const moreOpenRef = useRef(false);
   moreOpenRef.current = moreOpen;
+  const typeOpenRef = useRef(false);
+  typeOpenRef.current = typeOpen;
+  const newWorkOpenRef = useRef(false);
+  newWorkOpenRef.current = newWorkOpen;
   const undoToastTimerRef = useRef(0);
   const versionUndoRef = useRef<VersionUndo | null>(null);
   versionUndoRef.current = versionUndo;
@@ -545,7 +569,7 @@ function App() {
     }
     const [, y] = markerPoint(editor.selectionEnd);
     const v = viewport.getBoundingClientRect();
-    const hidden = y > v.bottom - 210;
+    const hidden = y > v.bottom - 306;
     setDeckAutoHidden(hidden);
     return hidden;
   };
@@ -610,12 +634,6 @@ function App() {
     if (previous !== value) {
       changed = true;
       if (handoffManualOpen) setHandoffManualOpen(false);
-      if (chapterUndoRef.current && chapterUndoRef.current.newChapterId === chapterId && value.trim() !== "") {
-        window.clearTimeout(chapterUndoTimerRef.current);
-        chapterUndoTimerRef.current = 0;
-        chapterUndoRef.current = null;
-        setChapterUndoToast(null);
-      }
       adjustNotes(previous, value);
       const next = { ...draftsRef.current, [chapterId]: value };
       draftsRef.current = next;
@@ -699,6 +717,24 @@ function App() {
     }
   };
 
+  const closeTypePopover = (restore = false) => {
+    if (!typeOpenRef.current) return;
+    typeOpenRef.current = false;
+    setTypeOpen(false);
+    if (restore) {
+      window.setTimeout(() => typeAnchorRef.current?.focus({ preventScroll: true }), 0);
+    }
+  };
+
+  const closeNewWorkPopover = (restore = false) => {
+    if (!newWorkOpenRef.current) return;
+    newWorkOpenRef.current = false;
+    setNewWorkOpen(false);
+    if (restore) {
+      window.setTimeout(() => newWorkButtonRef.current?.focus({ preventScroll: true }), 0);
+    }
+  };
+
   const closeWorkbench = (restore = true) => {
     const mode = workbenchModalRef.current;
     if (!mode) return;
@@ -735,6 +771,8 @@ function App() {
     if (focusModeRef.current) return;
     if (dialogModeRef.current) closePanel(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     setChangePanelOpen(false);
     setHandoffDismissed(true);
     setHandoffManualOpen(false);
@@ -772,6 +810,8 @@ function App() {
     if (focusModeRef.current) return;
     if (dialogModeRef.current === "works") {
       if (focusNewWork) {
+        closeTypePopover(false);
+        closeNewWorkPopover(false);
         setWorksFocusNewSignal((value) => value + 1);
         window.setTimeout(() => {
           const input = document.querySelector<HTMLInputElement>("#new-work-title");
@@ -781,6 +821,8 @@ function App() {
         return;
       }
       if (focusImport) {
+        closeTypePopover(false);
+        closeNewWorkPopover(false);
         setWorksFocusSignal((value) => value + 1);
         window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 0);
         return;
@@ -790,6 +832,8 @@ function App() {
     }
     if (workbenchModalRef.current) closeWorkbench(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     if (dialogModeRef.current) closePanel(false);
     setChangePanelOpen(false);
     setHandoffDismissed(true);
@@ -807,6 +851,58 @@ function App() {
     if (focusImport) {
       window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 30);
     }
+  };
+
+  const openTypePopover = () => {
+    if (focusModeRef.current) return;
+    closeMoreMenu(false);
+    closePanel(false);
+    closeNewWorkPopover(false);
+    if (workbenchModalRef.current) closeWorkbench(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    typeOpenRef.current = true;
+    setTypeOpen(true);
+  };
+
+  const toggleTypePopover = () => {
+    if (typeOpenRef.current) closeTypePopover(true);
+    else openTypePopover();
+  };
+
+  const openNewWorkPopover = () => {
+    if (focusModeRef.current) return;
+    closeMoreMenu(false);
+    closePanel(false);
+    closeTypePopover(false);
+    if (workbenchModalRef.current) closeWorkbench(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    newWorkOpenRef.current = true;
+    setNewWorkOpen(true);
+    window.setTimeout(() => {
+      if (newWorkOpenRef.current) document.querySelector<HTMLInputElement>("#nw-input")?.focus({ preventScroll: true });
+    }, 0);
+  };
+
+  const toggleNewWorkPopover = () => {
+    if (newWorkOpenRef.current) closeNewWorkPopover(true);
+    else openNewWorkPopover();
+  };
+
+  const showWorkToast = (text: string) => {
+    window.clearTimeout(workToastTimerRef.current);
+    setWorkToast(text);
+    workToastTimerRef.current = window.setTimeout(() => {
+      workToastTimerRef.current = 0;
+      setWorkToast("");
+    }, 9000);
   };
 
   const clearChapterUndoToast = () => {
@@ -865,6 +961,7 @@ function App() {
     titleDraftRef.current = chapter.title;
     setTitleDraft(chapter.title);
     setTitleEditing(true);
+    setTitleEditTick((tick) => tick + 1);
   };
 
   const commitTitleEdit = (focusTitle = false) => {
@@ -873,15 +970,9 @@ function App() {
     const project = activeProjectRef.current;
     const chapterId = activeChapterRef.current;
     const chapter = project?.chapters.find((item) => item.id === chapterId);
-    const nextTitle = titleDraftRef.current.trim();
+    const nextTitle = titleDraftRef.current.trim() || "未命名章节";
     setTitleEditing(false);
     if (!project || !chapter) return;
-    if (!nextTitle) {
-      setTitleDraft(chapter.title);
-      setNotice("章节标题不能为空。");
-      if (focusTitle) window.setTimeout(() => document.querySelector<HTMLElement>("#chapter-name")?.focus({ preventScroll: true }), 0);
-      return;
-    }
     if (nextTitle !== chapter.title) renameChapter(project, chapter, nextTitle);
     setTitleDraft(nextTitle);
     if (focusTitle) {
@@ -898,7 +989,7 @@ function App() {
     setTitleDraft(chapter?.title || "");
     setTitleEditing(false);
     if (focusTitle) {
-      window.setTimeout(() => document.querySelector<HTMLElement>("#chapter-name")?.focus({ preventScroll: true }), 0);
+      window.setTimeout(() => editorRef.current?.focus({ preventScroll: true }), 0);
     }
   };
 
@@ -912,6 +1003,8 @@ function App() {
     if (dialogModeRef.current) closePanel(false);
     if (workbenchModalRef.current) closeWorkbench(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     clearUndoToast();
     clearChapterUndoToast();
     flushTitleEdit();
@@ -960,7 +1053,7 @@ function App() {
       start: 0,
       end: 0,
       scrollTop: 0,
-      focus: true,
+      focus: false,
     };
     setReports(listSaveReports(project.id, newId));
     setActiveReportId(null);
@@ -969,8 +1062,12 @@ function App() {
     setChangePanelOpen(false);
     setPeek(null);
     setSelectionPos(null);
-    setTitleEditing(false);
-    setTitleDraft("未命名章节");
+    titleCommittedRef.current = false;
+    titleComposingRef.current = false;
+    titleDraftRef.current = "新章节";
+    setTitleDraft("新章节");
+    setTitleEditing(true);
+    setTitleEditTick((tick) => tick + 1);
     compactRef.current = false;
     setTitleCompact(false);
     const undoRecord: ChapterUndo = {
@@ -1007,6 +1104,12 @@ function App() {
       clearChapterUndoToast();
       setNotice("新章已有内容，无法撤销新建章节。");
       return;
+    }
+    if (titleEditingRef.current) {
+      titleCommittedRef.current = true;
+      titleDraftRef.current = "";
+      setTitleDraft("");
+      setTitleEditing(false);
     }
     const nextProjects = projectsRef.current.map((item) =>
       item.id !== project.id
@@ -1071,6 +1174,8 @@ function App() {
     if (focusModeRef.current) return;
     if (dialogModeRef.current) closePanel(false);
     if (workbenchModalRef.current) closeWorkbench(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     setChangePanelOpen(false);
     setHandoffDismissed(true);
     setHandoffManualOpen(false);
@@ -1159,9 +1264,7 @@ function App() {
 
   const handleMoreAction = (action: MoreAction) => {
     closeMoreMenu(false);
-    if (action === "new-work") {
-      openWorksPanel(false, workButtonRef.current, true);
-    } else if (action === "export") {
+    if (action === "export") {
       openWorkbench("export", moreButtonRef.current, { projectId: activeProjectIdRef.current });
     } else if (action === "import") {
       openWorksPanel(true, workButtonRef.current);
@@ -1189,6 +1292,13 @@ function App() {
     const project = activeProjectRef.current;
     if (project) saveTypographySettings(project.id, normalized);
   };
+
+  const reportBodyCaretAvailable = useCallback((ok: boolean) => {
+    setBodyCaretReady((prev) => (prev === ok ? prev : ok));
+  }, []);
+  const reportTitleCaretAvailable = useCallback((ok: boolean) => {
+    setTitleCaretReady((prev) => (prev === ok ? prev : ok));
+  }, []);
 
   const updateCharactersState = (next: WorkCharacter[]) => {
     setCharacters(next);
@@ -1222,6 +1332,8 @@ function App() {
     if (mode === "search" && focusModeRef.current) return;
     if (workbenchModalRef.current) closeWorkbench(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     if (mode === "search") {
       capture();
       setSearchInput("");
@@ -1381,10 +1493,12 @@ function App() {
     }
   };
 
-  const switchProject = (projectId: string) => {
+  const switchProject = (projectId: string, options: { focusStart?: boolean } = {}) => {
     const project = projectsRef.current.find((item) => item.id === projectId);
     if (!project) return;
     closePanel(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     if (projectId === activeProjectIdRef.current) {
       editorRef.current?.focus({ preventScroll: true });
       return;
@@ -1404,6 +1518,18 @@ function App() {
     chapterUndoRef.current = null;
     setChapterUndoToast(null);
     saveActiveProjectId(projectId);
+    if (options.focusStart) {
+      const chapterId = project.chapters[0]?.id ?? 0;
+      sessionPositionsRef.current.set(chapterId, { start: 0, end: 0, scrollTop: 0 });
+      pendingRestoreRef.current = {
+        projectId: project.id,
+        chapterId,
+        start: 0,
+        end: 0,
+        scrollTop: 0,
+        focus: true,
+      };
+    }
     setActiveProjectId(projectId);
   };
 
@@ -1419,6 +1545,8 @@ function App() {
     if (!editor || editor.selectionStart === editor.selectionEnd) return;
     if (workbenchModalRef.current) closeWorkbench(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     if (dialogModeRef.current) closePanel(false);
     setChangePanelOpen(false);
     setHandoffDismissed(true);
@@ -1498,6 +1626,8 @@ function App() {
       if (dialogModeRef.current) closePanel(false);
       if (workbenchModalRef.current) closeWorkbench(false);
       closeMoreMenu(false);
+      closeTypePopover(false);
+      closeNewWorkPopover(false);
       if (workSettingsRef.current.focusHideOverlays !== false) {
         setChangePanelOpen(false);
         setHandoffDismissed(true);
@@ -1737,7 +1867,7 @@ function App() {
     const target = event.target as Element;
     const project = activeProjectRef.current;
     if (!project) return;
-    const addButton = target.closest<HTMLButtonElement>(".add-chapter-btn");
+    const addButton = target.closest<HTMLButtonElement>(".add-chapter-btn, .add-chapter-pill");
     const buttons = Array.from(trackRef.current?.querySelectorAll<HTMLButtonElement>(".segment") ?? []);
     if (addButton) {
       if (event.key === "Enter" || event.key === " ") {
@@ -1767,7 +1897,7 @@ function App() {
       event.preventDefault();
       if (event.key === "ArrowRight" && chapterIndex >= project.chapters.length - 1) {
         endPeek();
-        trackRef.current?.querySelector<HTMLButtonElement>(".add-chapter-btn")?.focus({ preventScroll: true });
+        trackRef.current?.querySelector<HTMLButtonElement>(".add-chapter-btn, .add-chapter-pill")?.focus({ preventScroll: true });
         return;
       }
       const nextIndex =
@@ -1809,10 +1939,25 @@ function App() {
     if (dialogModeRef.current) closePanel(false);
     if (workbenchModalRef.current) closeWorkbench(false);
     closeMoreMenu(false);
+    closeTypePopover(false);
+    closeNewWorkPopover(false);
     setChangePanelOpen(false);
     setHandoffDismissed(false);
     setHandoffManualOpen(true);
   };
+
+  const positionTypeAnchor = useCallback(() => {
+    if (focusModeRef.current) return;
+    const vw = window.innerWidth;
+    if (vw <= 1000) {
+      setAnchorLeft((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const sr = sheetRef.current?.getBoundingClientRect();
+    if (!sr) return;
+    const left = Math.round(Math.min(vw - 36 - 12, Math.max(12, sr.right - 18)));
+    setAnchorLeft((prev) => (prev === left ? prev : left));
+  }, []);
 
   // actionsRef provides stable access for global listeners without stale closures.
   const actionsRef = useRef({
@@ -1836,6 +1981,12 @@ function App() {
     openWorksPanel,
     toggleMoreMenu,
     toggleHandoffManual,
+    toggleTypePopover,
+    openTypePopover,
+    closeTypePopover,
+    openNewWorkPopover,
+    closeNewWorkPopover,
+    positionTypeAnchor,
     historyButton: () => historyButtonRef.current,
   });
   actionsRef.current = {
@@ -1859,6 +2010,12 @@ function App() {
     openWorksPanel,
     toggleMoreMenu,
     toggleHandoffManual,
+    toggleTypePopover,
+    openTypePopover,
+    closeTypePopover,
+    openNewWorkPopover,
+    closeNewWorkPopover,
+    positionTypeAnchor,
     historyButton: () => historyButtonRef.current,
   };
 
@@ -2042,8 +2199,33 @@ function App() {
     resizeEditor();
     if (viewport) viewport.scrollTop = scrollTop;
     updateSelection();
+    positionTypeAnchor();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typography, ready]);
+  }, [typography, ready, activeProjectId, activeChapterId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const onResize = () => {
+      positionTypeAnchor();
+      window.requestAnimationFrame(() => positionTypeAnchor());
+    };
+    window.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener("resize", onResize);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        positionTypeAnchor();
+        window.requestAnimationFrame(() => positionTypeAnchor());
+      });
+      if (sheetRef.current) observer.observe(sheetRef.current);
+      if (viewportRef.current) observer.observe(viewportRef.current);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+  }, [ready, positionTypeAnchor]);
 
   // Subscribe to serial handoff updates for the active project.
   useEffect(() => {
@@ -2068,7 +2250,8 @@ function App() {
     if (!input) return;
     input.focus({ preventScroll: true });
     input.select();
-  }, [titleEditing]);
+    setTitleFocused(true);
+  }, [titleEditing, titleEditTick]);
 
   // Focus for dialog content and panel positioning.
   useLayoutEffect(() => {
@@ -2111,9 +2294,9 @@ function App() {
     const isAppShortcut = (event: KeyboardEvent) => {
       if (!event.metaKey) return false;
       const code = event.code;
-      if (event.altKey) return code === "ArrowDown" || code === "KeyA";
+      if (event.altKey) return code === "ArrowDown" || code === "KeyA" || code === "KeyN";
       if (event.shiftKey) {
-        return ["KeyI", "KeyE", "KeyH", "KeyT", "KeyC", "KeyL", "KeyX", "KeyO"].includes(code);
+        return ["KeyI", "KeyE", "KeyH", "KeyT", "KeyC", "KeyL", "KeyX", "KeyO", "KeyP", "KeyN"].includes(code);
       }
       return ["KeyF", "KeyS", "Slash", "Comma"].includes(code);
     };
@@ -2175,6 +2358,13 @@ function App() {
           actions.newNote();
           return;
         }
+        if (event.altKey && !event.shiftKey && event.code === "KeyN") {
+          if (focus) return;
+          event.preventDefault();
+          if (newWorkOpenRef.current) document.querySelector<HTMLInputElement>("#nw-input")?.focus({ preventScroll: true });
+          else actions.openNewWorkPopover();
+          return;
+        }
         if (!event.altKey && event.shiftKey && event.code === "KeyE") {
           event.preventDefault();
           actions.toggleFocus();
@@ -2213,8 +2403,16 @@ function App() {
               return;
             }
             if (event.code === "KeyP") {
+              if (focus) return;
               event.preventDefault();
-              actions.openWorkbench("typography", moreButtonRef.current);
+              actions.toggleTypePopover();
+              return;
+            }
+            if (event.code === "KeyN") {
+              if (focus) return;
+              event.preventDefault();
+              actions.closeTypePopover(false);
+              createNewChapter();
               return;
             }
             if (event.code === "KeyX") {
@@ -2257,6 +2455,7 @@ function App() {
       if (moreOpenRef.current && !target.closest("#more-wrap") && !target.closest("#more-menu")) {
         actionsRef.current.closeMoreMenu(false);
       }
+      if (target.closest("#new-work-seg, #new-work-popover, #type-anchor, #type-popover")) return;
       const mode = dialogModeRef.current;
       if (!mode || mode === "search") return;
       if (panelRef.current?.contains(target)) return;
@@ -2285,6 +2484,8 @@ function App() {
       actions.updateProgress();
       actions.updateSelection();
       actions.positionPanel();
+      actions.positionTypeAnchor();
+      window.requestAnimationFrame(() => actionsRef.current.positionTypeAnchor());
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -2330,6 +2531,8 @@ function App() {
       if (project && session) persistActiveSession(project.id, session);
     };
 
+    const onWindowBlur = () => setWindowFocused(false);
+    const onWindowFocus = () => setWindowFocused(true);
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onOutsidePointer);
     document.addEventListener("selectionchange", onSelectionChange);
@@ -2337,6 +2540,8 @@ function App() {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onOutsidePointer);
@@ -2345,6 +2550,8 @@ function App() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
     };
   }, []);
 
@@ -2426,7 +2633,9 @@ function App() {
     !dialogMode &&
     !changePanelOpen &&
     !workbenchModal &&
-    !moreOpen;
+    !moreOpen &&
+    !typeOpen &&
+    !newWorkOpen;
 
   handoffOpenRef.current = showHandoff;
 
@@ -2515,7 +2724,7 @@ function App() {
               }}
             >
               <WhiteIcon name="add" size={16} />
-              <span>添加章节</span>
+              <span>新建下一章</span>
             </button>
             <p className="empty">按住圆点滑动预览 · ⌘⌥↓ 聚焦章节导航</p>
           </div>
@@ -2635,30 +2844,52 @@ function App() {
 
   return (
     <div
-      className={`white-app ${focusMode ? "focus" : ""} ${keepOverlays ? "keep-overlays" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}
+      className={`white-app ${focusMode ? "focus" : ""} ${keepOverlays ? "keep-overlays" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""} ${bodyCaretReady ? "caret-ready" : ""} ${titleCaretReady ? "title-caret-ready" : ""}`}
       style={typographyCssVars(typography) as CSSProperties}
     >
       <header className="top">
-        <button
-          className="work"
-          data-panel-trigger
-          ref={workButtonRef}
-          aria-label="切换作品"
-          aria-expanded={dialogMode === "works"}
-          onClick={() => openWorksPanel(false, workButtonRef.current)}
-        >
-          <span className={`cover ${activeProjectId === "rooftop-library" || projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "alt" : ""}`}>
-            <WhiteIcon name={projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "roof" : "cover"} />
-          </span>
-          <span className="work-text">
-            <small>墨舟 · 写作</small>
-            <strong id="work-name">{workTitle}</strong>
-          </span>
-          <span id="work-arrow">
-            <WhiteIcon name="down" style={{ width: 13, height: 13, color: "var(--muted)" }} />
-          </span>
-        </button>
-        <div className="tools glass" role="group" aria-label="写作工具">
+        <div className="top-lead" id="top-lead">
+          <button
+            className="work"
+            data-panel-trigger
+            ref={workButtonRef}
+            aria-label="切换作品"
+            aria-expanded={dialogMode === "works"}
+            onClick={() => openWorksPanel(false, workButtonRef.current)}
+          >
+            <span className={`cover ${activeProjectId === "rooftop-library" || projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "alt" : ""}`}>
+              <WhiteIcon name={projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "roof" : "cover"} />
+            </span>
+            <span className="work-text">
+              <small>墨舟 · 写作</small>
+              <strong id="work-name">{workTitle}</strong>
+            </span>
+            <span id="work-arrow">
+              <WhiteIcon name="down" style={{ width: 13, height: 13, color: "var(--muted)" }} />
+            </span>
+          </button>
+        </div>
+        <div className="tools glass" id="tools" ref={toolsRef} role="group" aria-label="写作工具">
+          <button
+            className="new-work-seg"
+            id="new-work-seg"
+            ref={newWorkButtonRef}
+            type="button"
+            aria-label="新建作品"
+            aria-haspopup="dialog"
+            aria-expanded={newWorkOpen}
+            aria-controls="new-work-popover"
+            aria-keyshortcuts="Meta+Alt+N"
+            title="新建作品 · ⌘⌥N"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleNewWorkPopover();
+            }}
+          >
+            <WhiteIcon name="add" size={14} />
+            <span className="new-work-label">新建作品</span>
+          </button>
+          <span className="tools-sep" id="tools-sep" aria-hidden="true" />
           <button
             className="tool"
             data-panel-trigger
@@ -2729,6 +2960,7 @@ function App() {
         }}
       >
         <article className="manuscript">
+          <div className="sheet" id="sheet" ref={sheetRef}>
           <div className="meta-row">
             <div className="meta">
               <span>
@@ -2758,6 +2990,7 @@ function App() {
               ref={titleInputRef}
               className={`chapter-title-input ${titleCompact ? "is-compact" : ""}`}
               value={titleDraft}
+              placeholder="新章节"
               aria-label="编辑章节标题"
               autoComplete="off"
               spellCheck={false}
@@ -2767,12 +3000,15 @@ function App() {
               }}
               onCompositionStart={() => {
                 titleComposingRef.current = true;
+                setTitleComposing(true);
               }}
               onCompositionEnd={(event) => {
                 titleComposingRef.current = false;
+                setTitleComposing(false);
                 titleDraftRef.current = event.currentTarget.value;
                 setTitleDraft(event.currentTarget.value);
               }}
+              onFocus={() => setTitleFocused(true)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || titleComposingRef.current || event.keyCode === 229) return;
                 if (event.key === "Enter") {
@@ -2783,7 +3019,10 @@ function App() {
                   cancelTitleEdit(true);
                 }
               }}
-              onBlur={() => commitTitleEdit(false)}
+              onBlur={() => {
+                setTitleFocused(false);
+                commitTitleEdit(false);
+              }}
             />
           ) : (
             <h1
@@ -2844,8 +3083,14 @@ function App() {
                 commitInput(value);
               }
             }}
-            onCompositionStart={editorCompositionStart}
-            onCompositionEnd={editorCompositionEnd}
+            onCompositionStart={() => {
+              setComposing(true);
+              editorCompositionStart();
+            }}
+            onCompositionEnd={(event) => {
+              setComposing(false);
+              editorCompositionEnd(event);
+            }}
             onSelect={() => {
               if (suppressRef.current) return;
               capture();
@@ -2854,6 +3099,7 @@ function App() {
               updateDeckAutoHide();
             }}
             onBlur={(event) => {
+              setEditorFocused(false);
               if (event.relatedTarget !== selectionBarRef.current) setSelectionPos(null);
               capture();
               persistDraftNow();
@@ -2861,6 +3107,7 @@ function App() {
               setDeckAutoHidden(false);
             }}
             onFocus={() => {
+              setEditorFocused(true);
               updateDeckAutoHide();
             }}
             onClick={() => {
@@ -2873,8 +3120,85 @@ function App() {
               updateSelection();
             }}
           />
+          </div>
         </article>
       </main>
+
+      <CaretOverlay
+        editorRef={editorRef}
+        variant="body"
+        active={editorFocused && !titleEditing}
+        windowFocused={windowFocused}
+        composing={composing}
+        revision={`${activeProjectId}-${activeChapterId}-${typography.charsPerLine}-${typography.fontSize}-${typography.lineHeight}-${typography.fontFamily}-${draft.length}`}
+        onAvailabilityChange={reportBodyCaretAvailable}
+      />
+      <CaretOverlay
+        editorRef={titleInputRef}
+        variant="title"
+        active={titleEditing && titleFocused}
+        windowFocused={windowFocused}
+        composing={titleComposing}
+        revision={`${activeChapterId}-${titleEditing}-${titleDraft.length}`}
+        onAvailabilityChange={reportTitleCaretAvailable}
+      />
+
+      <button
+        className="type-anchor"
+        id="type-anchor"
+        ref={typeAnchorRef}
+        type="button"
+        aria-label="排版设置"
+        aria-haspopup="dialog"
+        aria-expanded={typeOpen}
+        aria-controls="type-popover"
+        title="排版 · ⌘⇧P"
+        style={anchorLeft !== null ? { left: `${anchorLeft}px` } : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          toggleTypePopover();
+        }}
+      >
+        Aa
+      </button>
+
+      <TypographyPopover
+        open={typeOpen}
+        anchorRef={typeAnchorRef}
+        value={typography}
+        onChange={updateTypography}
+        onClose={({ restoreFocus } = {}) => closeTypePopover(Boolean(restoreFocus))}
+      />
+
+      <NewWorkPopover
+        open={newWorkOpen}
+        anchorRef={toolsRef}
+        buttonRef={newWorkButtonRef}
+        existingTitles={projects.map((project) => project.title)}
+        onCreate={(title) => {
+          const existing = projectsRef.current;
+          if (existing.some((project) => project.title === title)) {
+            return { ok: false, error: "已有同名作品，请换一个名字。" };
+          }
+          const project = createBlankProject(title, existing);
+          const next = [...existing, project];
+          saveProjects(next);
+          projectsRef.current = next;
+          setProjects(next);
+          if (dialogModeRef.current) closePanel(false);
+          if (workbenchModalRef.current) closeWorkbench(false);
+          closeMoreMenu(false);
+          closeTypePopover(false);
+          switchProject(project.id, { focusStart: true });
+          showWorkToast(`已新建作品《${project.title}》`);
+          return { ok: true, project };
+        }}
+        onImport={() => {
+          closeNewWorkPopover(false);
+          openWorksPanel(true, workButtonRef.current);
+        }}
+        onClose={({ restoreFocus } = {}) => closeNewWorkPopover(Boolean(restoreFocus))}
+      />
 
       <footer
         className="deck glass"
@@ -2969,17 +3293,20 @@ function App() {
               </button>
             );
           })}
+          <span className="add-chapter-sep" aria-hidden="true" />
           <button
-            className="add-chapter-btn"
+            className="add-chapter-pill"
+            id="add-chapter-pill"
             type="button"
             aria-label="新建下一章"
-            title="新建下一章"
+            title={`新建下一章（接在第 ${currentChaptersForTrack.length} 章之后）· ⌘⇧N`}
             onClick={() => {
               endPeek();
               createNewChapter();
             }}
           >
-            <WhiteIcon name="add" size={15} />
+            <WhiteIcon name="add" size={13} />
+            <span className="add-chapter-label">新章</span>
           </button>
           {peek && (
             <div
@@ -3297,15 +3624,6 @@ function App() {
         />
       )}
 
-      {workbenchModal === "typography" && activeProject && (
-        <TypographyModal
-          project={activeProject}
-          typography={typography}
-          onChange={updateTypography}
-          onClose={() => closeWorkbench(true)}
-        />
-      )}
-
       {workbenchModal === "settings" && activeProject && (
         <SettingsModal
           project={activeProject}
@@ -3318,7 +3636,7 @@ function App() {
 
       {chapterUndoToast && !focusMode && (
         <div className="wb-toast toast" role="status" aria-live="polite">
-          <span>已新建第 {chapterUndoToast.newChapterIndex + 1} 章</span>
+          <span>已新建章节</span>
           <button
             className="toast-action"
             type="button"
@@ -3338,6 +3656,11 @@ function App() {
           >
             撤销
           </button>
+        </div>
+      )}
+      {!chapterUndoToast && !undoToast && workToast && !focusMode && (
+        <div className="wb-toast toast" role="status" aria-live="polite">
+          <span>{workToast}</span>
         </div>
       )}
     </div>

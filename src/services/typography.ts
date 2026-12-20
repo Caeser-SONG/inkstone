@@ -13,7 +13,7 @@ export const BODY_LETTER_SPACING_EM = 0.017;
 export const typographyFontOptions: { value: TypographyFont; label: string; stack: string }[] = [
   {
     value: "system",
-    label: "系统字体",
+    label: "系统",
     stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
   },
   {

@@ -505,6 +505,8 @@ async function main() {
         writerCaret: ws.caretColor,
         writerIndent: writer.value.startsWith("　　"),
         manuscriptWidth: document.querySelector(".manuscript").getBoundingClientRect().width,
+        sheetWidth: document.querySelector("#sheet").getBoundingClientRect().width,
+        writerWidth: writer.getBoundingClientRect().width,
         tools: Array.from(document.querySelectorAll(".tools .tool")).map((b) => b.getAttribute("aria-label")),
         paletteButtons: document.querySelectorAll("[data-action=palette], .theme-row, .swatches").length,
         bodyHasThemeCopy: /试色|柔灰|鸢尾紫|主题切换|界面配色/.test(document.body.innerText),
@@ -518,8 +520,8 @@ async function main() {
     check("默认即纯白 token", baseline.canvas === "#ffffff" && baseline.ink === "#1d1d1f" && baseline.accent === "#0066cc" && baseline.bodyBg === "rgb(255, 255, 255)", JSON.stringify({ canvas: baseline.canvas, ink: baseline.ink, accent: baseline.accent }));
     check("无 data-theme / 无调色入口 / 无主题残留文案", baseline.dataThemeCount === 0 && baseline.paletteButtons === 0 && !baseline.bodyHasThemeCopy && baseline.tools.length === 3 && baseline.tools.join(",") === "搜索全文,本章批注,专注", JSON.stringify(baseline.tools));
     check("首屏基线：第 4 章「有人代签」468 字 53%", baseline.workName === "最后一班电梯" && baseline.chapterMeta === "第 4 章" && baseline.h1 === "有人代签" && baseline.count === "468 字" && baseline.location === "53%");
-    check("正文排版 18px / 1.84 行高 / 0.017em / 钴蓝光标 / 全角缩进", baseline.writerFont === "18px" && baseline.writerLine === "33.12px" && Math.abs(parseFloat(baseline.writerLetter) - 0.306) < 0.01 && baseline.writerCaret === "rgb(0, 102, 204)" && baseline.writerIndent);
-    check("标题与内容列符合设计（默认每行 38 字、列宽约 696px≈704px 基线）", baseline.h1Size === "72px" && baseline.h1Weight === "720" && baseline.manuscriptWidth >= 690 && baseline.manuscriptWidth <= 710, JSON.stringify({ size: baseline.h1Size, width: baseline.manuscriptWidth }));
+    check("正文排版 18px / 1.84 行高 / 0.017em / 自绘光标（原生透明）/ 全角缩进", baseline.writerFont === "18px" && baseline.writerLine === "33.12px" && Math.abs(parseFloat(baseline.writerLetter) - 0.306) < 0.01 && baseline.writerCaret === "rgba(0, 0, 0, 0)" && baseline.writerIndent, JSON.stringify({ caret: baseline.writerCaret }));
+    check("标题与纸页符合设计（默认每行 38 字：纸页 824 = 696 + 128，正文列 696）", baseline.h1Size === "72px" && baseline.h1Weight === "720" && Math.abs(baseline.manuscriptWidth - 824) <= 1 && Math.abs(baseline.sheetWidth - 824) <= 1 && Math.abs(baseline.writerWidth - 696) <= 2, JSON.stringify({ size: baseline.h1Size, manuscript: baseline.manuscriptWidth, sheet: baseline.sheetWidth, writer: baseline.writerWidth }));
     check("保存状态与版本历史入口（P1）", baseline.saved === "已保存到本机" && baseline.historyButton && baseline.historyText.includes("版本历史"));
     check("prefers-reduced-motion 关闭过渡", baseline.reducedMotionTransition === "0s", baseline.reducedMotionTransition);
 
@@ -715,6 +717,8 @@ async function main() {
     // 6. Selection floating bar, new note, notes list, locate, orphan, delete
     // ------------------------------------------------------------------
     // close selection first by clicking editor collapsed then select a known passage
+    await ev(`document.querySelector("#viewport").scrollTop = 0;`);
+    await wait(100);
     await selectEditor(20, 30);
     await wait(120);
     const selectionBar = await ev(`(() => { const s = document.querySelector("#selection"); return s ? { text: s.textContent.trim(), keys: s.getAttribute("aria-keyshortcuts"), visible: !s.hidden } : null; })()`);
@@ -1166,7 +1170,7 @@ async function main() {
       items: Array.from(document.querySelectorAll("#more-menu .menu-item")).map((el) => el.innerText.replace(/\\n/g, " | ")),
       focused: document.activeElement?.classList.contains("menu-item"),
     }))()`);
-    check("⌘/ 打开「更多」菜单：三组九项（含新建作品…与排版…）与快捷键提示齐全", moreMenuInfo.expanded === "true" && moreMenuInfo.groups.join(",") === "作品,工作台,设置" && moreMenuInfo.items.length === 9 && moreMenuInfo.items[0].includes("导出 Markdown…") && moreMenuInfo.items[0].includes("⌘⇧X") && moreMenuInfo.items.some((item) => item.includes("新建作品…")) && moreMenuInfo.items[7].includes("排版…") && moreMenuInfo.items[7].includes("⌘⇧P") && moreMenuInfo.items[8].includes("设置…") && moreMenuInfo.items[8].includes("⌘,") && moreMenuInfo.focused, JSON.stringify(moreMenuInfo));
+    check("⌘/ 打开「更多」菜单：三组七项（无排版…/新建作品…）与快捷键提示齐全", moreMenuInfo.expanded === "true" && moreMenuInfo.groups.join(",") === "作品,工作台,设置" && moreMenuInfo.items.length === 7 && moreMenuInfo.items[0].includes("导出 Markdown…") && moreMenuInfo.items[0].includes("⌘⇧X") && moreMenuInfo.items[1].includes("导入作品…") && moreMenuInfo.items[6].includes("设置…") && moreMenuInfo.items[6].includes("⌘,") && !moreMenuInfo.items.some((item) => item.includes("排版") || item.includes("新建作品")) && !moreMenuInfo.hasOldUx && moreMenuInfo.focused, JSON.stringify(moreMenuInfo));
     await cdp.key("ArrowDown", "ArrowDown", 0, 40);
     const secondItemFocused = await ev(`document.activeElement?.dataset?.ux === "menu-import"`);
     await cdp.key("End", "End", 0, 35);
@@ -2274,8 +2278,8 @@ async function main() {
     await setInputValue("#chapter-name", "不应保存的标题");
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(150);
-    const titleCancelled = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, editing: document.querySelector("input#chapter-name") !== null, focus: document.activeElement?.id === "chapter-name", storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
-    check("标题编辑 Esc 取消：恢复原标题并归还标题焦点", titleCancelled.h1 === renamedTitle && !titleCancelled.editing && titleCancelled.focus && titleCancelled.storage === renamedTitle, JSON.stringify(titleCancelled));
+    const titleCancelled = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, editing: document.querySelector("input#chapter-name") !== null, focus: document.activeElement?.id === "writer", storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
+    check("标题编辑 Esc 取消：恢复原标题并回正文焦点", titleCancelled.h1 === renamedTitle && !titleCancelled.editing && titleCancelled.focus && titleCancelled.storage === renamedTitle, JSON.stringify(titleCancelled));
     // blur saves
     await clickSelector("#chapter-name");
     await wait(100);
@@ -2291,7 +2295,7 @@ async function main() {
     await cdp.key("Enter", "Enter", 0, 13);
     await wait(180);
     const titleEmpty = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, notice: document.querySelector(".w-toast")?.textContent, storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
-    check("空标题处理：拒绝保存并保留原标题与提示", titleEmpty.h1 === "失焦标题" && titleEmpty.storage === "失焦标题" && titleEmpty.notice?.includes("章节标题不能为空"), JSON.stringify(titleEmpty));
+    check("空标题回落「未命名章节」并保存", titleEmpty.h1 === "未命名章节" && titleEmpty.storage === "未命名章节" && titleEmpty.notice?.includes("已更新章节标题"), JSON.stringify(titleEmpty));
     // IME composition Enter must not submit; composition end then Enter commits
     await clickSelector("#chapter-name");
     await wait(100);
@@ -2339,7 +2343,7 @@ async function main() {
     await wait(80);
     await cdp.key("ArrowRight", "ArrowRight", 0, 39);
     await wait(100);
-    const addFocused = await ev(`document.activeElement?.classList.contains("add-chapter-btn")`);
+    const addFocused = await ev(`document.activeElement?.classList.contains("add-chapter-pill")`);
     await cdp.key("Enter", "Enter", 0, 13);
     await wait(400);
     const newChapterState = await ev(`(() => {
@@ -2349,12 +2353,16 @@ async function main() {
       const drafts = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-drafts") || "{}");
       const history = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.7.history") || "[]");
       const agg = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.version-history") || "{}");
+      const input = document.querySelector("input#chapter-name");
       return {
         toast: document.querySelector(".wb-toast")?.textContent,
         segments: document.querySelectorAll(".segment").length,
         currentSegment: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "),
         meta: document.querySelector(".meta")?.textContent.trim(),
-        h1: document.querySelector("#chapter-name")?.textContent,
+        editing: Boolean(input) && document.activeElement === input,
+        titleDraft: input?.value,
+        titleSelected: input ? input.selectionStart === 0 && input.selectionEnd === 3 : false,
+        titlePlaceholder: input?.placeholder,
         writer: document.querySelector("#writer")?.value,
         count: document.querySelector("#chapter-count")?.textContent,
         location: document.querySelector("#location")?.textContent,
@@ -2364,16 +2372,20 @@ async function main() {
         hasDraftKey: Object.prototype.hasOwnProperty.call(drafts, "7"),
         history,
         agg7: agg["7"],
-        addBtn: Boolean(document.querySelector(".add-chapter-btn")),
-        focusEditor: document.activeElement?.id === "writer",
+        pillExists: Boolean(document.querySelector("#add-chapter-pill")),
+        oldAddBtn: Boolean(document.querySelector(".add-chapter-btn")),
       };
     })()`);
-    check("底栏「＋」键盘可达并创建第 7 章：id 递增/未命名章节/0 字/draft/清空正文/切换到新章", addFocused && newChapterState.chapterCount === 7 && newChapterState.chapter?.id === 7 && newChapterState.chapter.title === "未命名章节" && newChapterState.chapter.words === "0" && newChapterState.chapter.status === "draft" && newChapterState.segments === 7 && newChapterState.currentSegment.includes("07") && newChapterState.currentSegment.includes("未命名章节") && newChapterState.meta === "第 7 章" && newChapterState.h1 === "未命名章节" && newChapterState.writer === "" && newChapterState.count === "0 字" && newChapterState.location === "0%" && newChapterState.addBtn && newChapterState.focusEditor, JSON.stringify(newChapterState));
-    check("新章写入草稿与「新章初稿」版本记录并生成本地撤销提示", newChapterState.hasDraftKey && newChapterState.draft === "" && newChapterState.history.length === 1 && newChapterState.history[0]?.summary === "新章初稿" && newChapterState.agg7?.length === 1 && newChapterState.toast?.includes("已新建第 7 章") && newChapterState.toast.includes("撤销"), JSON.stringify({ draft: newChapterState.draft, history: newChapterState.history.map((v) => v.summary), agg: newChapterState.agg7?.length, toast: newChapterState.toast }));
+    check("底栏「＋ 新章」胶囊键盘可达并创建第 7 章：自动进入标题编辑全选「新章节」、0 字、toast 可撤销", addFocused && newChapterState.chapterCount === 7 && newChapterState.chapter?.id === 7 && newChapterState.chapter.title === "未命名章节" && newChapterState.chapter.status === "draft" && newChapterState.segments === 7 && newChapterState.currentSegment.includes("07") && newChapterState.meta === "第 7 章" && newChapterState.editing && newChapterState.titleDraft === "新章节" && newChapterState.titleSelected && newChapterState.titlePlaceholder === "新章节" && newChapterState.writer === "" && newChapterState.count === "0 字" && newChapterState.location === "0%" && newChapterState.pillExists && !newChapterState.oldAddBtn && newChapterState.toast?.includes("已新建章节") && newChapterState.toast.includes("撤销"), JSON.stringify(newChapterState));
+    check("新章写入草稿与「新章初稿」版本记录并生成本地撤销提示", newChapterState.hasDraftKey && newChapterState.draft === "" && newChapterState.history.length === 1 && newChapterState.history[0]?.summary === "新章初稿" && newChapterState.agg7?.length === 1, JSON.stringify({ draft: newChapterState.draft, history: newChapterState.history.map((v) => v.summary), agg: newChapterState.agg7?.length, toast: newChapterState.toast }));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(180);
+    const escNewTitle = await ev(`({ h1: document.querySelector("#chapter-name")?.textContent, editing: Boolean(document.querySelector("input#chapter-name")), focusEditor: document.activeElement?.id === "writer" })`);
+    check("新章标题编辑 Esc 保留「未命名章节」并回正文", escNewTitle.h1 === "未命名章节" && !escNewTitle.editing && escNewTitle.focusEditor, JSON.stringify(escNewTitle));
     // directory panel has add entry and lists 7 chapters; version modal shows initial snapshot
     await clickSelector('[data-action="chapters"]');
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters after add");
-    const dirAfterAdd = await ev(`(() => ({ results: document.querySelectorAll(".panel-dialog .result").length, addRow: document.querySelector('[data-ux="add-chapter"]')?.textContent.trim() }))()`);
+    const dirAfterAdd = await ev(`(() => ({ results: document.querySelectorAll(".panel-dialog .result").length, addRow: document.querySelector('[data-ux="add-chapter"]')?.textContent.trim(), hasOldText: document.body.innerText.includes("添加章节") }))()`);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(120);
     await cdp.combo(true, false, true, "h", "KeyH", 72);
@@ -2381,7 +2393,7 @@ async function main() {
     const newChapterVersion = await ev(`document.querySelector(".ver-item")?.innerText.replace(/\\n/g, " | ")`);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(150);
-    check("章节目录新增「＋ 添加章节」入口，新章版本记录可查看", dirAfterAdd.results === 7 && dirAfterAdd.addRow === "添加章节" && newChapterVersion?.includes("新章初稿"), JSON.stringify({ dirAfterAdd, newChapterVersion }));
+    check("章节目录底部为「新建下一章」且全页无「添加章节」，新章版本记录可查看", dirAfterAdd.results === 7 && dirAfterAdd.addRow === "新建下一章" && !dirAfterAdd.hasOldText && newChapterVersion?.includes("新章初稿"), JSON.stringify({ dirAfterAdd, newChapterVersion }));
     // undo new chapter
     await ev(`document.querySelector(".wb-toast .toast-action").click()`);
     await wait(400);
@@ -2414,9 +2426,7 @@ async function main() {
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters add entry");
     await clickSelector('[data-ux="add-chapter"]');
     await wait(400);
-    const secondAdd = await ev(`(() => ({ segments: document.querySelectorAll(".segment").length, current: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "), toast: document.querySelector(".wb-toast")?.textContent }))()`);
-    await clickSelector("#chapter-name");
-    await wait(100);
+    const secondAdd = await ev(`(() => ({ segments: document.querySelectorAll(".segment").length, current: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "), toast: document.querySelector(".wb-toast")?.textContent, editing: Boolean(document.querySelector("input#chapter-name")), draft: document.querySelector("input#chapter-name")?.value }))()`);
     await setInputValue("#chapter-name", "新章标题测试");
     await cdp.key("Enter", "Enter", 0, 13);
     await wait(200);
@@ -2433,7 +2443,7 @@ async function main() {
         lockMessage: document.querySelector(".w-toast")?.textContent || "",
       };
     })()`);
-    check("章节目录「＋ 添加章节」创建第 7 章；改名并写入正文后撤销入口自动收起（仅未修改可撤销）", secondAdd.segments === 7 && secondAdd.current.includes("07") && secondAdd.toast?.includes("已新建第 7 章") && afterTypingNew.h1 === "新章标题测试" && afterTypingNew.segment.includes("新章标题测试") && afterTypingNew.draft === bodyText && !afterTypingNew.toast, JSON.stringify({ secondAdd, afterTypingNew }));
+    check("章节目录「新建下一章」创建第 7 章并进入标题编辑；改名写入正文后 toast 仍在直至撤销/超时", secondAdd.segments === 7 && secondAdd.current.includes("07") && secondAdd.toast?.includes("已新建章节") && secondAdd.editing && secondAdd.draft === "新章节" && afterTypingNew.h1 === "新章标题测试" && afterTypingNew.segment.includes("新章标题测试") && afterTypingNew.draft === bodyText && afterTypingNew.toast === true, JSON.stringify({ secondAdd, afterTypingNew }));
     await reload();
     await wait(300);
     const newChapterReloaded = await ev(`(() => ({
@@ -2453,40 +2463,99 @@ async function main() {
     check("重开作品后新章仍在且当前离线，标题/正文/底栏/目录全部保留", newChapterReloaded.work === "最后一班电梯" && newChapterReloaded.h1 === "新章标题测试" && newChapterReloaded.meta === "第 7 章" && newChapterReloaded.segments === 7 && newChapterReloaded.current.includes("07") && newChapterReloaded.current.includes("新章标题测试") && newChapterReloaded.writer.includes("新章正文测试段落") && newChapterReloaded.focusEditor && dirReloaded.length === 7 && dirReloaded.some((text) => text.includes("新章标题测试")), JSON.stringify({ newChapterReloaded, dirCount: dirReloaded.length }));
 
     // ------------------------------------------------------------------
-    // 29. New work entry in More menu opens works panel & focuses new work form
+    // 29. Top action capsule scheme A + 324px new work popover
     // ------------------------------------------------------------------
-    await cdp.combo(true, false, false, "/", "Slash", 191);
-    await waitFor(`Boolean(document.querySelector("#more-menu") && !document.querySelector("#more-menu").hidden)`, 3000, "more new work menu");
-    await wait(80);
-    const newWorkMenuItem = await ev(`(() => ({ exists: Boolean(document.querySelector('#more-menu [data-ux="menu-new-work"]')), text: document.querySelector('#more-menu [data-ux="menu-new-work"]')?.textContent.trim() }))()`);
-    await cdp.key("ArrowDown", "ArrowDown", 0, 40);
-    await wait(60);
-    await cdp.key("ArrowDown", "ArrowDown", 0, 40);
-    await wait(80);
-    const newWorkFocused = await ev(`document.activeElement?.dataset?.ux === "menu-new-work"`);
-    await cdp.key("Enter", "Enter", 0, 13);
-    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works")) && Boolean(document.querySelector("#new-work-title"))`, 3000, "new work form from more");
-    await wait(150);
-    const newWorkEntryOpen = await ev(`(() => {
-      const input = document.querySelector("#new-work-title");
-      const panel = document.querySelector(".panel-dialog.mode-works");
-      const pr = panel.getBoundingClientRect();
-      const ir = input.getBoundingClientRect();
-      return { focused: document.activeElement === input, inPanel: ir.top >= pr.top && ir.bottom <= pr.bottom, visible: ir.top >= 0 && ir.bottom <= window.innerHeight, form: Boolean(document.querySelector("#new-work-form")) };
+    await ev(`document.querySelectorAll(".segment")[0].click()`);
+    await wait(250);
+    const capsuleA = await ev(`(() => {
+      const tools = document.querySelector("#tools");
+      const tr = tools.getBoundingClientRect();
+      const seg = document.querySelector("#new-work-seg");
+      const sr = seg.getBoundingClientRect();
+      const sep = document.querySelector("#tools-sep");
+      const spr = sep.getBoundingClientRect();
+      const toolsEl = getComputedStyle(tools);
+      const segEl = getComputedStyle(seg);
+      return {
+        tools: { w: tr.width, h: tr.height, padding: toolsEl.padding, radius: toolsEl.borderRadius, gap: toolsEl.gap },
+        firstId: tools.children[0]?.id,
+        secondClass: tools.children[1]?.className,
+        seg: { w: sr.width, h: sr.height, text: seg.textContent.trim(), bg: segEl.backgroundColor, label: seg.getAttribute("aria-label"), title: seg.title, haspopup: seg.getAttribute("aria-haspopup"), controls: seg.getAttribute("aria-controls") },
+        sep: { w: spr.width, h: spr.height, bg: getComputedStyle(sep).backgroundColor },
+        toolCount: tools.querySelectorAll(".tool").length,
+        toolSizes: Array.from(tools.querySelectorAll(".tool")).map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }),
+        workRight: document.querySelector(".work").getBoundingClientRect().right,
+        toolsLeft: tr.left,
+      };
     })()`);
-    check("更多菜单「作品」分组新增「新建作品…」，键盘可达并打开面板聚焦新建表单", newWorkMenuItem.exists && newWorkMenuItem.text === "新建作品…" && newWorkFocused && newWorkEntryOpen.focused && newWorkEntryOpen.inPanel && newWorkEntryOpen.visible && newWorkEntryOpen.form, JSON.stringify({ newWorkMenuItem, newWorkFocused, newWorkEntryOpen }));
-    await setInputValue("#new-work-title", "更多入口新作品");
-    await ev(`document.querySelector("#new-work-form button[type=submit]").click()`);
-    await wait(200);
-    const newWorkCreated = await ev(`(() => {
+    check("右上主操作胶囊方案 A：「＋新建作品」文字段｜1px×20px 分隔线｜搜索/批注/专注，约 292×52", Math.abs(capsuleA.tools.h - 52) < 0.5 && capsuleA.tools.padding === "6px" && capsuleA.tools.gap === "4px" && capsuleA.tools.radius === "26px" && capsuleA.firstId === "new-work-seg" && capsuleA.secondClass === "tools-sep" && capsuleA.toolCount === 3 && Math.abs(capsuleA.tools.w - 292) <= 3 && Math.abs(capsuleA.sep.w - 1) < 0.1 && Math.abs(capsuleA.sep.h - 20) < 0.5 && capsuleA.seg.text === "新建作品" && capsuleA.seg.bg === "rgba(0, 0, 0, 0)" && capsuleA.seg.label === "新建作品" && capsuleA.seg.haspopup === "dialog" && capsuleA.seg.controls === "new-work-popover" && capsuleA.toolSizes.every((size) => size[0] === 39 && size[1] === 39) && capsuleA.workRight < capsuleA.toolsLeft, JSON.stringify(capsuleA));
+    await ev(`document.querySelector("#new-work-seg").click()`);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work popover open");
+    await wait(180);
+    const nwOpen = await ev(`(() => {
+      const pop = document.querySelector("#new-work-popover");
+      const r = pop.getBoundingClientRect();
+      const tools = document.querySelector("#tools").getBoundingClientRect();
+      const s = getComputedStyle(pop);
+      const input = document.querySelector("#nw-input");
+      return { w: r.width, right: r.right, top: r.top, toolsRight: tools.right, toolsBottom: tools.bottom, radius: s.borderRadius, padding: s.padding, bg: s.backgroundColor, border: s.borderTopWidth, modal: pop.getAttribute("aria-modal"), focus: document.activeElement === input, placeholder: input.placeholder, title: pop.querySelector("#nw-title").textContent, submit: pop.querySelector("#nw-submit").textContent.trim(), importText: pop.querySelector("#nw-import").textContent.trim(), hint: pop.querySelector(".nw-hint").textContent, expanded: document.querySelector("#new-work-seg").getAttribute("aria-expanded") };
+    })()`);
+    await ev(`document.querySelector("#nw-submit").click()`);
+    await wait(100);
+    const nwEmpty = await ev(`(() => { const err = document.querySelector("#nw-error"); const i = document.querySelector("#nw-input"); return { error: err.textContent, hidden: err.hidden, role: err.getAttribute("role"), invalid: i.getAttribute("aria-invalid"), focus: document.activeElement === i, open: !document.querySelector("#new-work-popover").hidden }; })()`);
+    await setInputValue("#nw-input", "最后一班电梯");
+    const nwCleared = await ev(`document.querySelector("#nw-error").hidden && !document.querySelector("#nw-input").hasAttribute("aria-invalid")`);
+    await ev(`document.querySelector("#nw-submit").click()`);
+    await wait(100);
+    const nwDup = await ev(`({ error: document.querySelector("#nw-error").textContent, open: !document.querySelector("#new-work-popover").hidden, focus: document.activeElement?.id === "nw-input" })`);
+    await ev(`(() => { const i = document.querySelector("#nw-input"); const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; setter.call(i, "甲".repeat(31)); i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await wait(80);
+    await ev(`document.querySelector("#nw-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))`);
+    await wait(100);
+    const nwLong = await ev(`({ error: document.querySelector("#nw-error").textContent, open: !document.querySelector("#new-work-popover").hidden })`);
+    check("新建作品浮层：324px 右对齐胶囊下方、非模态、自动聚焦；空名/重名/超长内联报错并聚焦输入框", nwOpen.w === 324 && Math.abs(nwOpen.right - nwOpen.toolsRight) <= 1 && Math.abs(nwOpen.top - (nwOpen.toolsBottom + 10)) <= 1 && nwOpen.radius === "22px" && nwOpen.padding.startsWith("16px") && nwOpen.bg === "rgb(255, 255, 255)" && nwOpen.modal === "false" && nwOpen.focus && nwOpen.placeholder === "给新作品起个名字" && nwOpen.title === "新建作品" && nwOpen.submit.includes("创建并开始写作") && nwOpen.importText.includes("从文件导入…") && nwOpen.hint.includes("新作品保存在本机，可随时在左上角切换") && nwOpen.expanded === "true" && nwEmpty.error === "请填写作品名。" && !nwEmpty.hidden && nwEmpty.role === "alert" && nwEmpty.invalid === "true" && nwEmpty.focus && nwEmpty.open && nwCleared && nwDup.error === "已有同名作品，请换一个名字。" && nwDup.open && nwDup.focus && nwLong.error === "作品名最多 30 个字。" && nwLong.open, JSON.stringify({ nwOpen, nwEmpty, nwDup, nwLong }));
+    const newWorkTitle = "顶部新建测试作品";
+    await setInputValue("#nw-input", newWorkTitle);
+    await ev(`document.querySelector("#nw-submit").click()`);
+    await wait(420);
+    const nwCreated = await ev(`(() => {
+      const e = document.querySelector("#writer");
+      const caret = document.querySelector("#writer-caret");
       const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
-      const item = stored.find((p) => p.title === "更多入口新作品");
-      return { notice: document.querySelector(".works-body .feedback.ok")?.textContent, rows: document.querySelectorAll(".work-row").length, item, active: document.querySelector("#work-name")?.textContent };
+      const item = stored.find((p) => p.title === ${JSON.stringify(newWorkTitle)});
+      return { popoverHidden: document.querySelector("#new-work-popover").hidden, work: document.querySelector("#work-name").textContent, title: document.querySelector("#chapter-name").textContent, editing: Boolean(document.querySelector("input#chapter-name")), meta: document.querySelector(".meta").textContent.trim(), writer: e.value, count: document.querySelector("#chapter-count").textContent, focusEditor: document.activeElement === e, sel: [e.selectionStart, e.selectionEnd], caretVisible: !caret.hidden, toast: document.querySelector(".wb-toast")?.textContent || "", item, projectCount: stored.length };
     })()`);
-    check("从更多菜单新建作品成功：持久化、留在当前作品、列表即时更新", newWorkCreated.notice?.includes("已新建《更多入口新作品》") && newWorkCreated.rows === 8 && newWorkCreated.item && newWorkCreated.item.chapters.length === 1 && newWorkCreated.active === "最后一班电梯", JSON.stringify({ notice: newWorkCreated.notice, rows: newWorkCreated.rows, active: newWorkCreated.active }));
+    check("创建作品成功：关闭浮层、切到第 1 章「未命名章节」、聚焦正文选区 0,0（不自动进标题编辑）、toast 与持久化", nwCreated.popoverHidden && nwCreated.work === newWorkTitle && nwCreated.title === "未命名章节" && !nwCreated.editing && nwCreated.meta === "第 1 章" && nwCreated.writer === "" && nwCreated.count === "0 字" && nwCreated.focusEditor && nwCreated.sel[0] === 0 && nwCreated.sel[1] === 0 && nwCreated.caretVisible && nwCreated.toast.includes(`已新建作品《${newWorkTitle}》`) && nwCreated.item && nwCreated.item.chapters.length === 1 && nwCreated.item.chapters[0].title === "未命名章节", JSON.stringify(nwCreated));
+    // ⌘⌥N shortcut + Esc focus restore
+    await cdp.combo(true, true, false, "n", "KeyN", 78);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "⌘⌥N opens new work");
+    await wait(120);
+    const nwShortcut = await ev(`({ open: !document.querySelector("#new-work-popover").hidden, focus: document.activeElement?.id === "nw-input" })`);
     await cdp.key("Escape", "Escape", 0, 27);
-    await wait(200);
-    check("Esc 关闭作品面板并归还左上作品入口焦点", await ev(`!document.querySelector(".panel-dialog.mode-works") && document.activeElement?.classList.contains("work")`));
+    await wait(160);
+    const nwEsc = await ev(`({ closed: document.querySelector("#new-work-popover").hidden, focus: document.activeElement?.id === "new-work-seg", expanded: document.querySelector("#new-work-seg").getAttribute("aria-expanded") })`);
+    check("⌘⌥N 打开新建作品浮层并聚焦输入框；Esc 关闭并把焦点还给「＋ 新建作品」", nwShortcut.open && nwShortcut.focus && nwEsc.closed && nwEsc.focus && nwEsc.expanded === "false", JSON.stringify({ nwShortcut, nwEsc }));
+    // 从文件导入… → works panel focused import area + highlight
+    await ev(`document.querySelector("#new-work-seg").click()`);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work reopen for import");
+    await wait(120);
+    await ev(`document.querySelector("#nw-import").click()`);
+    await wait(260);
+    const importFromNew = await ev(`(() => ({ popoverHidden: document.querySelector("#new-work-popover").hidden, worksOpen: Boolean(document.querySelector(".panel-dialog.mode-works")), importFocus: document.querySelector("#import-box")?.classList.contains("is-focus"), active: document.activeElement?.id, rows: document.querySelectorAll(".work-row").length }))()`);
+    check("新建作品浮层「从文件导入…」：关闭浮层、打开作品面板并定位/高亮导入区", importFromNew.popoverHidden && importFromNew.worksOpen && importFromNew.importFocus && importFromNew.active === "import-drop", JSON.stringify(importFromNew));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    // switch back to last-elevator for subsequent feature checks
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works switch back");
+    await ev(`document.querySelector('[data-work="last-elevator"]')?.click()`);
+    await wait(420);
+    await cdp.combo(true, false, false, "/", "Slash", 191);
+    await waitFor(`Boolean(document.querySelector("#more-menu") && !document.querySelector("#more-menu").hidden)`, 3000, "more menu final");
+    const finalMore = await ev(`(() => ({ count: document.querySelectorAll("#more-menu .menu-item").length, texts: Array.from(document.querySelectorAll("#more-menu .menu-item")).map((el) => el.textContent.trim()), ux: Array.from(document.querySelectorAll("#more-menu .menu-item")).map((el) => el.dataset.ux), groups: Array.from(document.querySelectorAll("#more-menu .menu-group-label")).map((el) => el.textContent) }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    check("更多菜单最终 7 项：无「排版…」/「新建作品…」及旧 data-ux", finalMore.count === 7 && finalMore.groups.join(",") === "作品,工作台,设置" && !finalMore.ux.includes("menu-typography") && !finalMore.ux.includes("menu-new-work") && !finalMore.texts.some((t) => t.includes("排版") || t.includes("新建作品")), JSON.stringify(finalMore));
 
     // ------------------------------------------------------------------
     // 30. Custom pure-white Select across settings / versions / characters
@@ -2602,7 +2671,7 @@ async function main() {
       const hit = optRect ? document.elementFromPoint(optRect.left + optRect.width / 2, optRect.top + optRect.height / 2) : null;
       return { options: options.map((o) => [o.dataset.value, o.textContent.trim()]), withinViewport: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, insideModal: r.top >= modal.top && r.bottom <= modal.bottom && r.left >= modal.left && r.right <= modal.right, hit: Boolean(hit && hit.closest('[role="option"]')) };
     })()`);
-    check("版本历史章节下拉统一为纯白自定义 Select，7 章选项不被弹窗裁剪", verSelectInfo.tag === "BUTTON" && verSelectInfo.role === "combobox" && verSelectInfo.native === 0 && verSelectInfo.value === "7" && verMenu.options.length === 7 && verMenu.options[1][1].includes("第七层") && verMenu.withinViewport && verMenu.insideModal && verMenu.hit, JSON.stringify({ verSelectInfo, verMenu }));
+    check("版本历史章节下拉统一为纯白自定义 Select，7 章选项不被弹窗裁剪", verSelectInfo.tag === "BUTTON" && verSelectInfo.role === "combobox" && verSelectInfo.native === 0 && ["1","2","3","4","5","6","7"].includes(verSelectInfo.value) && verMenu.options.length === 7 && verMenu.options[1][1].includes("第七层") && verMenu.withinViewport && verMenu.insideModal && verMenu.hit, JSON.stringify({ verSelectInfo, verMenu }));
     await ev(`document.querySelector('.white-select-menu .white-select-option[data-value="2"]').click()`);
     await wait(200);
     const verChanged = await ev(`(() => ({ value: document.querySelector("#ver-chapter").dataset.value, label: document.querySelector("#ver-chapter").textContent.trim(), menu: Boolean(document.querySelector(".white-select-menu")) }))()`);
@@ -2656,141 +2725,371 @@ async function main() {
     const inputRing = await ev(`getComputedStyle(document.querySelector("#model-name")).boxShadow`);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(180);
-    check("标题编辑态去掉深灰焦点框（box-shadow none / outline none）仅保留钴蓝光标", titleFocusStyle.focused && titleFocusStyle.boxShadow === "none" && titleFocusStyle.outlineStyle === "none" && titleFocusStyle.caretColor === "rgb(0, 102, 204)", JSON.stringify(titleFocusStyle));
+    check("标题编辑态去掉深灰焦点框（box-shadow none / outline none）保留自绘钴蓝光标", titleFocusStyle.focused && titleFocusStyle.boxShadow === "none" && titleFocusStyle.outlineStyle === "none" && (titleFocusStyle.caretColor === "rgba(0, 0, 0, 0)" || titleFocusStyle.caretColor === "rgb(0, 102, 204)"), JSON.stringify(titleFocusStyle));
     check("其他按钮/输入控件仍保留 2px 焦点环", otherRing.includes("2px") && otherRing.includes("rgb(98, 98, 107)") && inputRing.includes("2px") && inputRing.includes("rgb(98, 98, 107)"), JSON.stringify({ otherRing, inputRing }));
 
     // ------------------------------------------------------------------
-    // 32. Typography panel: chars-per-line slider, font size, line height, font, persistence
+    // 32. Sheet geometry, focus-within, focus mode hiding, caret overlay
     // ------------------------------------------------------------------
-    const measureLine = async (prefix = "") => ev(`(() => {
-      const editor = document.querySelector("#writer");
-      const s = getComputedStyle(editor);
-      const mirror = document.createElement("div");
-      Object.assign(mirror.style, { position: "fixed", left: "-9999px", top: "0", visibility: "hidden", width: editor.clientWidth + "px", whiteSpace: "pre-wrap", overflowWrap: "break-word", font: s.font, fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, letterSpacing: s.letterSpacing, lineHeight: s.lineHeight });
-      const prefix = ${JSON.stringify(prefix)};
-      const textNode = document.createTextNode(prefix + "中".repeat(300));
-      mirror.append(textNode);
-      document.body.append(mirror);
-      const range = document.createRange();
-      let low = 1, high = prefix.length + 300, best = 0;
-      while (low <= high) {
-        const mid = Math.floor((low + high) / 2);
-        range.setStart(textNode, 0);
-        range.setEnd(textNode, mid);
-        const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
-        if (rects.length <= 1) { best = mid; low = mid + 1; } else high = mid - 1;
-      }
-      mirror.remove();
-      return { totalFirstLine: best, chinese: best - prefix.length, editorWidth: editor.clientWidth, manuscriptWidth: document.querySelector(".manuscript").getBoundingClientRect().width };
-    })()`);
-    await cdp.combo(true, false, true, "p", "KeyP", 80);
-    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-typography[open]"))`, 3000, "typography open");
-    await wait(150);
-    const typoInitial = await ev(`(() => {
-      const modal = document.querySelector("dialog.modal.mode-typography");
-      const chars = modal.querySelector("#typography-chars");
-      const size = modal.querySelector("#typography-font-size");
-      const writer = getComputedStyle(document.querySelector("#writer"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await wait(250);
+    await ev(`document.querySelectorAll(".segment")[3]?.click()`);
+    await wait(320);
+    await ev(`document.querySelector("#writer").blur()`);
+    await wait(120);
+    const sheetInfo = await ev(`(() => {
+      const root = document.querySelector(".white-app");
+      const sheet = document.querySelector("#sheet");
+      const sr = sheet.getBoundingClientRect();
+      const writer = document.querySelector("#writer");
+      const wr = writer.getBoundingClientRect();
+      const ss = getComputedStyle(sheet);
+      const ws = getComputedStyle(writer);
       return {
-        title: modal.querySelector("#modal-title")?.textContent,
-        initialFocus: document.activeElement?.id === "typography-chars",
-        chars: { min: chars.min, max: chars.max, step: chars.step, value: chars.value, label: chars.getAttribute("aria-label"), valuetext: chars.getAttribute("aria-valuetext") },
-        size: { min: size.min, max: size.max, step: size.step, value: size.value, label: size.getAttribute("aria-label"), valuetext: size.getAttribute("aria-valuetext") },
-        charsDisplay: modal.querySelector("#typography-chars-value")?.textContent,
-        sizeDisplay: modal.querySelector("#typography-font-size-value")?.textContent,
-        lineHeightBody: modal.querySelector('[data-line-height="body"]')?.getAttribute("aria-checked"),
-        fontSystem: modal.querySelector('[data-font-family="system"]')?.getAttribute("aria-checked"),
-        nativeSelects: modal.querySelectorAll("select").length,
-        writer: { fontSize: writer.fontSize, lineHeight: writer.lineHeight, fontFamily: writer.fontFamily, letterSpacing: writer.letterSpacing, caret: writer.caretColor },
-        manuscriptWidth: document.querySelector(".manuscript").getBoundingClientRect().width,
+        rootBg: getComputedStyle(root).backgroundColor,
+        sheetBg: ss.backgroundColor,
+        sheetW: sr.width,
+        writerW: wr.width,
+        radius: ss.borderRadius,
+        padding: ss.padding,
+        minHeight: ss.minHeight,
+        shadow: ss.boxShadow,
+        writerFont: ws.fontSize,
+        writerLine: ws.lineHeight,
+        writerLetter: ws.letterSpacing,
+        writerCaret: ws.caretColor,
+        title: document.querySelector("#chapter-name").tagName,
+        overflow: document.documentElement.scrollWidth <= innerWidth,
       };
     })()`);
-    check("排版浮层入口（⌘⇧P）与默认值：每行 38 字(≈40)/字号18/行距正文1.84/系统字体，初始焦点在每行字数滑块", typoInitial.title === "排版" && typoInitial.initialFocus && typoInitial.chars.min === "30" && typoInitial.chars.max === "80" && typoInitial.chars.step === "1" && typoInitial.chars.value === "38" && typoInitial.chars.label === "每行字数" && typoInitial.chars.valuetext === "38 字" && typoInitial.size.min === "15" && typoInitial.size.max === "20" && typoInitial.size.step === "1" && typoInitial.size.value === "18" && typoInitial.charsDisplay === "38 字" && typoInitial.sizeDisplay === "18 px" && typoInitial.lineHeightBody === "true" && typoInitial.fontSystem === "true" && typoInitial.nativeSelects === 0 && typoInitial.writer.fontSize === "18px" && typoInitial.writer.lineHeight === "33.12px" && typoInitial.writer.letterSpacing === "0.306px" && typoInitial.writer.caret === "rgb(0, 102, 204)" && Math.abs(typoInitial.manuscriptWidth - 696) <= 2, JSON.stringify(typoInitial));
-    // measure default 38 chars per line and first-line indent behavior
-    const defaultMeasure = await measureLine("");
-    const defaultIndented = await measureLine("　　");
-    check("默认列宽实测每行 38 个中文字符，首行全角缩进两格占用 2 格宽度", defaultMeasure.chinese === 38 && defaultIndented.totalFirstLine === 38 && defaultIndented.chinese === 36, JSON.stringify({ defaultMeasure, defaultIndented }));
+    check("纸页 .sheet：白底圆角28、padding 52/64/96、最小高702、inset+双层投影、纸页824=正文696+128", sheetInfo.rootBg === "rgb(255, 255, 255)" && sheetInfo.sheetBg === "rgb(255, 255, 255)" && Math.abs(sheetInfo.sheetW - 824) <= 1 && Math.abs(sheetInfo.writerW - 696) <= 1 && sheetInfo.radius === "28px" && sheetInfo.padding === "52px 64px 96px" && sheetInfo.minHeight === "702px" && sheetInfo.shadow.includes("inset") && sheetInfo.shadow.includes("36px") && sheetInfo.writerFont === "18px" && sheetInfo.writerLine === "33.12px" && Math.abs(parseFloat(sheetInfo.writerLetter) - 0.306) < 0.01 && sheetInfo.writerCaret === "rgba(0, 0, 0, 0)" && sheetInfo.overflow, JSON.stringify(sheetInfo));
+    await ev(`document.querySelector("#writer").blur()`);
+    await wait(260);
+    const blurShadow = await ev(`getComputedStyle(document.querySelector("#sheet")).boxShadow`);
+    await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.setSelectionRange(24, 24); e.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(260);
+    const focusShadow = await ev(`(() => { const sheet = document.querySelector("#sheet"); const s = getComputedStyle(sheet); return { shadow: s.boxShadow, focusWithin: sheet.matches(":focus-within"), blue: s.boxShadow.includes("0, 102, 204") }; })()`);
+    check("纸页 :focus-within 只加深投影不换蓝边", blurShadow.includes("inset") && blurShadow.includes("36px") && focusShadow.shadow.includes("44px") && focusShadow.shadow.includes("rgba(0, 0, 0, 0.06)") && focusShadow.focusWithin && !focusShadow.blue, JSON.stringify({ blurShadow, focusShadow }));
+
+    // caret overlay: no-preference so blink animation can be observed
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    const caretAt = async () => {
+      await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.setSelectionRange(24, 24); e.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+      await wait(110);
+      return ev(`(() => {
+      const e = document.querySelector("#writer"); const c = document.querySelector("#writer-caret"); const cs = getComputedStyle(e);
+      if (c.hidden) return { hidden: true };
+      const cc = getComputedStyle(c); const cr = c.getBoundingClientRect(); const er = e.getBoundingClientRect();
+      const mirror = document.createElement("div"); const marker = document.createElement("span");
+      Object.assign(mirror.style, { position: "fixed", left: "0", top: "0", visibility: "hidden", width: e.clientWidth + "px", whiteSpace: "pre-wrap", overflowWrap: "break-word", fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, fontStyle: cs.fontStyle, lineHeight: cs.lineHeight, letterSpacing: cs.letterSpacing, padding: "0", border: "0", boxSizing: "border-box" });
+      Object.assign(marker.style, { display: "inline-block", width: "0", height: cs.lineHeight, verticalAlign: "top" });
+      const off = e.selectionStart;
+      mirror.append(document.createTextNode(e.value.slice(0, off)), marker, document.createTextNode(e.value.slice(off)));
+      document.body.append(mirror);
+      const mr = marker.getBoundingClientRect(); mirror.remove();
+      const expectedLeft = er.left + mr.left; const expectedTop = er.top + mr.top + (parseFloat(cs.lineHeight) - 1.2 * parseFloat(cs.fontSize)) / 2;
+      return { hidden: false, width: cr.width, height: cr.height, radius: cc.borderRadius, bg: cc.backgroundColor, pointer: cc.pointerEvents, dx: Math.abs(cr.left - expectedLeft), dy: Math.abs(cr.top - expectedTop), writerCaret: cs.caretColor, fontSize: parseFloat(cs.fontSize), lineHeight: parseFloat(cs.lineHeight) };
+    })()`);
+    };
+    const openTypeViaButton = async () => {
+      if (!(await ev(`!document.querySelector("#type-popover").hidden`))) {
+        await ev(`document.querySelector("#type-anchor").click()`);
+        await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type popover open");
+        await wait(140);
+      }
+    };
+    const closeTypeViaEsc = async () => {
+      await cdp.key("Escape", "Escape", 0, 27);
+      await wait(160);
+    };
     const setRange = async (selector, value) => {
       await ev(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(String(value))}); input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-      await wait(120);
+      await wait(160);
     };
-    const styleBase = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily }; })()`);
-    const widthResults = [];
-    for (const target of [30, 40, 60, 80]) {
-      await setRange("#typography-chars", target);
-      const measured = await measureLine("");
-      const state = await ev(`(() => { const modal = document.querySelector("dialog.modal.mode-typography"); const s = getComputedStyle(document.querySelector("#writer")); return { value: modal.querySelector("#typography-chars").value, display: modal.querySelector("#typography-chars-value").textContent, valuetext: modal.querySelector("#typography-chars").getAttribute("aria-valuetext"), width: document.querySelector(".manuscript").getBoundingClientRect().width, fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily }; })()`);
-      widthResults.push({ target, measured: measured.chinese, totalFirstLine: measured.totalFirstLine, width: state.width, display: state.display, value: state.value, valuetext: state.valuetext, fontSize: state.fontSize, lineHeight: state.lineHeight, fontFamily: state.fontFamily });
-    }
-    check("每行字数滑块 30/40/60/80 实测每行中文字符接近设定值（1440 视口 80 字受物理宽度限制约 78）", widthResults.every((r) => r.value === String(r.target) && r.display === `${r.target} 字` && r.valuetext === `${r.target} 字` && (r.target === 80 ? r.measured >= 77 : r.measured === r.target) && r.fontSize === styleBase.fontSize && r.lineHeight === styleBase.lineHeight && r.fontFamily === styleBase.fontFamily), JSON.stringify(widthResults));
-    // widen viewport to confirm 80 chars exact when space allows, then restore 1440
-    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1600, height: 900, deviceScaleFactor: 2, mobile: false });
-    await wait(220);
-    const wide80 = await measureLine("");
-    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-    await wait(220);
-    check("1600 宽视口下 80 字档实测可容纳 80 个中文字符", wide80.chinese === 80, JSON.stringify(wide80));
-    // keyboard on range
-    await setRange("#typography-chars", 40);
-    await ev(`document.querySelector("#typography-chars").focus()`);
+    const caret18 = await caretAt();
+    await openTypeViaButton();
+    await setRange("#size-range", 20);
+    await closeTypeViaEsc();
+    const caret20 = await caretAt();
+    await openTypeViaButton();
+    await setRange("#size-range", 15);
+    await closeTypeViaEsc();
+    const caret15 = await caretAt();
+    await openTypeViaButton();
+    await setRange("#size-range", 18);
+    await ev(`document.querySelector('[data-lh="compact"]').click()`);
+    await wait(120);
+    await closeTypeViaEsc();
+    const caretCompact = await caretAt();
+    await openTypeViaButton();
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    await closeTypeViaEsc();
+    check("自绘光标尺寸：18px→2×21.6px、20px→2×24px、15px→2×18px，圆角1px accent，镜像误差<0.5px；行距1.60@18→顶偏3.6px", !caret18.hidden && Math.abs(caret18.width - 2) < 0.1 && Math.abs(caret18.height - 21.6) < 0.1 && caret18.radius === "1px" && caret18.bg === "rgb(0, 102, 204)" && caret18.pointer === "none" && caret18.dx < 0.5 && caret18.dy < 0.5 && caret18.writerCaret === "rgba(0, 0, 0, 0)" && caret20 && !caret20.hidden && Math.abs(caret20.height - 24) < 0.1 && caret15 && !caret15.hidden && Math.abs(caret15.height - 18) < 0.1 && caretCompact && !caretCompact.hidden && Math.abs(caretCompact.height - 21.6) < 0.1 && Math.abs((caretCompact.lineHeight - caretCompact.height) / 2 - 3.6) < 0.2, JSON.stringify({ caret18, caret20, caret15, caretCompact }));
+    // solid 600ms -> caret-blink 1.06s, hide on selection/blur/compose/window blur, recover
+    await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.setSelectionRange(24, 24); e.dispatchEvent(new Event("select", { bubbles: true })); e.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); })()`);
+    await wait(50);
+    const solidNow = await ev(`(() => { const c = document.querySelector("#writer-caret"); const s = getComputedStyle(c); return { hidden: c.hidden, solid: c.classList.contains("is-solid"), anim: s.animationName, opacity: s.opacity }; })()`);
+    await wait(680);
+    const after600 = await ev(`(() => { const c = document.querySelector("#writer-caret"); const s = getComputedStyle(c); return { solid: c.classList.contains("is-solid"), anim: s.animationName, dur: s.animationDuration }; })()`);
+    await ev(`(() => { const e = document.querySelector("#writer"); e.setSelectionRange(4, 10); e.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(100);
+    const selHidden = await ev(`document.querySelector("#writer-caret").hidden`);
+    await ev(`(() => { const e = document.querySelector("#writer"); e.setSelectionRange(5, 5); e.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(120);
+    const selShown = await ev(`!document.querySelector("#writer-caret").hidden`);
+    await ev(`document.querySelector("#writer").blur()`);
+    await wait(100);
+    const blurHidden = await ev(`document.querySelector("#writer-caret").hidden`);
+    await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.setSelectionRange(5, 5); e.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); })()`);
+    await wait(100);
+    const compHidden = await ev(`document.querySelector("#writer-caret").hidden`);
+    await ev(`document.querySelector("#writer").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))`);
+    await wait(120);
+    const compShown = await ev(`!document.querySelector("#writer-caret").hidden`);
+    await ev(`window.dispatchEvent(new Event("blur"))`);
+    await wait(100);
+    const winBlurHidden = await ev(`document.querySelector("#writer-caret").hidden`);
+    await ev(`window.dispatchEvent(new Event("focus"))`);
+    await wait(120);
+    const winFocusShown = await ev(`!document.querySelector("#writer-caret").hidden`);
+    check("自绘光标：输入后600ms常亮(is-solid/animation none)，随后 caret-blink 1.06s；选区/失焦/组合期/窗口失焦隐藏并恢复", !solidNow.hidden && solidNow.solid && solidNow.anim === "none" && solidNow.opacity === "1" && !after600.solid && after600.anim === "caret-blink" && after600.dur === "1.06s" && selHidden && selShown && blurHidden && compHidden && compShown && winBlurHidden && winFocusShown, JSON.stringify({ solidNow, after600, selHidden, selShown, blurHidden, compHidden, compShown, winBlurHidden, winFocusShown }));
+    // degradation: without the ready class the native caret colour is retained
+    const degradeCaret = await ev(`(() => { const root = document.querySelector(".white-app"); const had = root.classList.contains("caret-ready"); root.classList.remove("caret-ready"); const c = getComputedStyle(document.querySelector("#writer")).caretColor; if (had) root.classList.add("caret-ready"); return c; })()`);
+    check("自绘光标降级：测量不可用时保留原生 accent 光标", degradeCaret === "rgb(0, 102, 204)", degradeCaret);
+    // title caret
+    await ev(`document.querySelector("#chapter-name").click()`);
+    await wait(160);
+    const titleCaretSelected = await ev(`({ input: Boolean(document.querySelector("input#chapter-name")), selected: (() => { const i = document.querySelector("input#chapter-name"); return i ? i.selectionStart === 0 && i.selectionEnd === i.value.length : false; })(), caretHidden: document.querySelector("#title-caret").hidden, caretColor: getComputedStyle(document.querySelector("input#chapter-name")).caretColor, focus: document.activeElement?.id === "chapter-name" })`);
+    await ev(`(() => { const i = document.querySelector("input#chapter-name"); i.focus(); i.setSelectionRange(2, 2); i.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(160);
+    const titleCaret = await ev(`(() => { const c = document.querySelector("#title-caret"); const cs = getComputedStyle(c); const cr = c.getBoundingClientRect(); const i = document.querySelector("input#chapter-name").getBoundingClientRect(); return { hidden: c.hidden, width: cr.width, height: cr.height, radius: cs.borderRadius, bg: cs.backgroundColor, topOffset: cr.top - i.top }; })()`);
+    await closeTypeViaEsc();
+    check("标题编辑自绘光标：全选隐藏；折叠后3px × 1.08em、圆角1.5px、accent，输入框原生光标透明", titleCaretSelected.input && titleCaretSelected.selected && titleCaretSelected.caretHidden && titleCaretSelected.caretColor === "rgba(0, 0, 0, 0)" && titleCaretSelected.focus && !titleCaret.hidden && Math.abs(titleCaret.width - 3) < 0.1 && Math.abs(titleCaret.height - 1.08 * 72) < 0.2 && titleCaret.radius === "1.5px" && titleCaret.bg === "rgb(0, 102, 204)", JSON.stringify({ titleCaretSelected, titleCaret }));
+    // reduced motion: caret stays solid
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.setSelectionRange(24, 24); e.dispatchEvent(new Event("select", { bubbles: true })); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(700);
+    const rmStyle = await ev(`(() => { const c = document.querySelector("#writer-caret"); const s = getComputedStyle(c); return { hidden: c.hidden, anim: s.animationName, opacity: s.opacity, solid: c.classList.contains("is-solid") }; })()`);
+    await wait(250);
+    const rmStyle2 = await ev(`(() => { const c = document.querySelector("#writer-caret"); const s = getComputedStyle(c); return { anim: s.animationName, opacity: s.opacity }; })()`);
+    check("prefers-reduced-motion: reduce 下自绘光标不闪烁、持续常亮", !rmStyle.hidden && rmStyle.anim === "none" && rmStyle.opacity === "1" && !rmStyle.solid && rmStyle2.anim === "none" && rmStyle2.opacity === "1", JSON.stringify({ rmStyle, rmStyle2 }));
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+
+    // ------------------------------------------------------------------
+    // 33. Aa anchor + 320px anchored typography popover
+    // ------------------------------------------------------------------
+    const anchorInfo = await ev(`(() => {
+      const a = document.querySelector("#type-anchor");
+      const r = a.getBoundingClientRect();
+      const sheet = document.querySelector("#sheet").getBoundingClientRect();
+      const s = getComputedStyle(a);
+      return { w: r.width, h: r.height, left: r.left, top: r.top, centerX: r.left + r.width / 2, sheetRight: sheet.right, radius: s.borderRadius, bg: s.backgroundColor, color: s.color, text: a.textContent.trim(), label: a.getAttribute("aria-label"), haspopup: a.getAttribute("aria-haspopup"), controls: a.getAttribute("aria-controls"), title: a.title };
+    })()`);
+    check("Aa 36px 圆形浮钮骑纸页右缘：中心对齐纸页右缘、top=38vh−18、白底描边投影与 ARIA", Math.abs(anchorInfo.w - 36) < 0.5 && Math.abs(anchorInfo.h - 36) < 0.5 && anchorInfo.radius === "50%" && anchorInfo.bg === "rgb(255, 255, 255)" && anchorInfo.color === "rgb(86, 86, 92)" && anchorInfo.text === "Aa" && anchorInfo.label === "排版设置" && anchorInfo.haspopup === "dialog" && anchorInfo.controls === "type-popover" && anchorInfo.title.includes("⌘⇧P") && Math.abs(anchorInfo.centerX - anchorInfo.sheetRight) <= 1 && Math.abs(anchorInfo.top - (900 * 0.38 - 18)) <= 1, JSON.stringify(anchorInfo));
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type popover open");
+    await wait(180);
+    const typoOpen = await ev(`(() => {
+      const pop = document.querySelector("#type-popover");
+      const r = pop.getBoundingClientRect();
+      const s = getComputedStyle(pop);
+      const a = document.querySelector("#type-anchor").getBoundingClientRect();
+      const writer = document.querySelector("#writer").getBoundingClientRect();
+      const chars = pop.querySelector("#chars-range");
+      const size = pop.querySelector("#size-range");
+      const lhItems = Array.from(pop.querySelectorAll('[data-lh]'));
+      const fontItems = Array.from(pop.querySelectorAll('[data-font]'));
+      return {
+        role: pop.getAttribute("role"), modal: pop.getAttribute("aria-modal"), width: r.width, left: r.left, right: r.right, top: r.top, bottom: r.bottom, side: pop.dataset.side, radius: s.borderRadius, padding: s.padding, bg: s.backgroundColor, border: s.borderTopWidth, shadow: s.boxShadow,
+        anchorBottom: a.bottom, anchorLeft: a.left, writerRight: writer.right,
+        initialFocus: document.activeElement?.id === "chars-minus",
+        chars: { min: chars.min, max: chars.max, step: chars.step, value: chars.value, label: chars.getAttribute("aria-label"), valuenow: chars.getAttribute("aria-valuenow"), valuetext: chars.getAttribute("aria-valuetext") },
+        size: { min: size.min, max: size.max, step: size.step, value: size.value, label: size.getAttribute("aria-label"), valuenow: size.getAttribute("aria-valuenow"), valuetext: size.getAttribute("aria-valuetext") },
+        charsDisplay: pop.querySelector("#chars-range-label")?.textContent + "|" + pop.querySelector(".type-value")?.textContent,
+        values: Array.from(pop.querySelectorAll(".type-value")).map((el) => el.textContent),
+        lhGroup: pop.querySelector("#lh-pick").getAttribute("role"), lhLabel: pop.querySelector("#lh-pick").getAttribute("aria-label"), lhCount: lhItems.length, lhChecked: lhItems.filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.dataset.lh), lhTabs: lhItems.map((b) => b.tabIndex),
+        fontGroup: pop.querySelector("#font-pick").getAttribute("role"), fontLabel: pop.querySelector("#font-pick").getAttribute("aria-label"), fontCount: fontItems.length, fontChecked: fontItems.filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.dataset.font), fontTabs: fontItems.map((b) => b.tabIndex), fontLabels: fontItems.map((b) => b.textContent.trim()),
+        reset: Boolean(pop.querySelector('[data-ux="typography-reset"]')), hasDone: pop.innerText.includes("完成"), saved: pop.querySelector(".type-saved")?.textContent, expanded: document.querySelector("#type-anchor").getAttribute("aria-expanded"),
+        ticks: Array.from(pop.querySelectorAll(".type-ticks")).map((el) => el.textContent.replace(/\s+/g, "")),
+        stepSize: (() => { const b = document.querySelector("#chars-minus").getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height), getComputedStyle(document.querySelector("#chars-minus")).borderRadius]; })(),
+      };
+    })()`);
+    check("排版浮层：320px 锚定 Aa 下方右侧留白（不遮正文列与 Aa）、圆角22/padding16、无完成按钮、初始焦点在字数 −", typoOpen.role === "dialog" && typoOpen.modal === "false" && typoOpen.width === 320 && typoOpen.radius === "22px" && typoOpen.padding === "16px" && typoOpen.bg === "rgb(255, 255, 255)" && typoOpen.border === "1px" && typoOpen.side === "below" && typoOpen.left >= typoOpen.writerRight && typoOpen.top >= typoOpen.anchorBottom && typoOpen.right <= 1440 - 12 && typoOpen.bottom <= 900 && typoOpen.side === "below" && typoOpen.initialFocus && !typoOpen.hasDone && typoOpen.reset && typoOpen.saved === "随作品保存" && typoOpen.expanded === "true" && JSON.stringify(typoOpen.ticks) === JSON.stringify(["3080","1520"]) && typoOpen.stepSize.join(",") === "32,32,50%", JSON.stringify(typoOpen));
+    check("排版默认值：每行38字/字号18/正文1.84/系统，ARIA 滑块与 radiogroup/roving tabindex 完整", typoOpen.chars.min === "30" && typoOpen.chars.max === "80" && typoOpen.chars.step === "1" && typoOpen.chars.value === "38" && typoOpen.chars.label === "每行字数" && typoOpen.chars.valuenow === "38" && typoOpen.chars.valuetext === "38 字" && typoOpen.size.min === "15" && typoOpen.size.max === "20" && typoOpen.size.step === "1" && typoOpen.size.value === "18" && typoOpen.size.label === "字号" && typoOpen.size.valuenow === "18" && typoOpen.size.valuetext === "18 像素" && JSON.stringify(typoOpen.values) === JSON.stringify(["38 字","18 px"]) && typoOpen.lhGroup === "radiogroup" && typoOpen.lhLabel === "行距" && typoOpen.lhCount === 3 && JSON.stringify(typoOpen.lhChecked) === JSON.stringify(["body"]) && JSON.stringify(typoOpen.lhTabs) === JSON.stringify([-1,0,-1]) && typoOpen.fontGroup === "radiogroup" && typoOpen.fontLabel === "字体" && typoOpen.fontCount === 4 && JSON.stringify(typoOpen.fontChecked) === JSON.stringify(["system"]) && JSON.stringify(typoOpen.fontTabs) === JSON.stringify([0,-1,-1,-1]), JSON.stringify({ chars: typoOpen.chars, size: typoOpen.size, values: typoOpen.values, lh: [typoOpen.lhChecked, typoOpen.lhTabs], font: [typoOpen.fontChecked, typoOpen.fontTabs] }));
+    // +/- steppers, boundaries, keyboard, slider driver
+    await ev(`document.querySelector("#chars-plus").click()`);
+    await wait(140);
+    const plusState = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); const r = document.querySelector("#chars-range"); return { value: document.querySelector("#chars-range").value, display: document.querySelector(".type-value").textContent, valuetext: r.getAttribute("aria-valuetext"), writer: document.querySelector("#writer").clientWidth, sheet: document.querySelector("#sheet").getBoundingClientRect().width, fontSize: s.fontSize, lineHeight: s.lineHeight }; })()`);
+    await ev(`document.querySelector("#chars-minus").click()`);
+    await wait(120);
+    const minusBack = await ev(`document.querySelector("#chars-range").value`);
+    check("每行字数 −/＋ 步进即时联动列宽与纸页（39字→列宽714/纸页842），不改字号行距", plusState.value === "39" && plusState.display === "39 字" && plusState.valuetext === "39 字" && Math.abs(plusState.writer - 714) <= 1 && Math.abs(plusState.sheet - 842) <= 1 && plusState.fontSize === "18px" && plusState.lineHeight === "33.12px" && minusBack === "38", JSON.stringify({ plusState, minusBack }));
+    await setRange("#chars-range", 30);
+    const bound30 = await ev(`({ minus: document.querySelector("#chars-minus").disabled, plus: document.querySelector("#chars-plus").disabled, value: document.querySelector("#chars-range").value })`);
+    await setRange("#chars-range", 80);
+    const bound80 = await ev(`({ minus: document.querySelector("#chars-minus").disabled, plus: document.querySelector("#chars-plus").disabled, value: document.querySelector("#chars-range").value })`);
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    check("每行字数边界 30 时 − 禁用、＋ 可用", bound30.value === "30" && bound30.minus && !bound30.plus, JSON.stringify(bound30));
+    check("每行字数边界 30/80 时对应 −/＋ 禁用（80）", bound80.value === "80" && !bound80.minus && bound80.plus, JSON.stringify(bound80));
+    await ev(`document.querySelector("#chars-range").focus()`);
     await cdp.key("ArrowRight", "ArrowRight", 0, 39);
     await wait(120);
-    const rangeRight = await ev(`(() => ({ value: document.querySelector("#typography-chars").value, display: document.querySelector("#typography-chars-value").textContent }))()`);
+    const rangeRight = await ev(`({ value: document.querySelector("#chars-range").value, display: document.querySelector(".type-value").textContent })`);
     await cdp.key("Home", "Home", 0, 36);
     await wait(120);
-    const rangeHome = await ev(`document.querySelector("#typography-chars").value`);
+    const rangeHome = await ev(`document.querySelector("#chars-range").value`);
     await cdp.key("End", "End", 0, 35);
     await wait(120);
-    const rangeEnd = await ev(`document.querySelector("#typography-chars").value`);
-    check("每行字数滑块键盘 ←/→/Home/End 生效并即时更新显示", rangeRight.value === "41" && rangeRight.display === "41 字" && rangeHome === "30" && rangeEnd === "80", JSON.stringify({ rangeRight, rangeHome, rangeEnd }));
-    // number input
-    await setInputValue("#typography-chars-number", "45");
+    const rangeEnd = await ev(`document.querySelector("#chars-range").value`);
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    check("每行字数滑块键盘 ←/→/Home/End 生效并同步显示/ARIA", rangeRight.value === "39" && rangeRight.display === "39 字" && rangeHome === "30" && rangeEnd === "80", JSON.stringify({ rangeRight, rangeHome, rangeEnd }));
+    // slider real mouse click
+    const charsRangeRect = await ev(`document.querySelector("#chars-range").getBoundingClientRect().toJSON()`);
+    await cdp.clickAt(charsRangeRect.left + charsRangeRect.width * 0.75, charsRangeRect.top + charsRangeRect.height / 2);
+    await wait(180);
+    const mouseRange = await ev(`({ value: document.querySelector("#chars-range").value, display: document.querySelector(".type-value").textContent, valuetext: document.querySelector("#chars-range").getAttribute("aria-valuetext") })`);
+    check("每行字数滑块真实鼠标点击改变数值并同步显示/ARIA", Number(mouseRange.value) > 55 && mouseRange.display === `${mouseRange.value} 字` && mouseRange.valuetext === `${mouseRange.value} 字`, JSON.stringify(mouseRange));
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    // font size slider
+    await setRange("#size-range", 20);
+    const size20 = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); const r = document.querySelector("#size-range"); return { display: Array.from(document.querySelectorAll(".type-value"))[1].textContent, fontSize: s.fontSize, lineHeight: s.lineHeight, writer: document.querySelector("#writer").clientWidth, sheet: document.querySelector("#sheet").getBoundingClientRect().width, valuetext: r.getAttribute("aria-valuetext"), plusDisabled: document.querySelector("#size-plus").disabled }; })()`);
+    await setRange("#size-range", 15);
+    const size15 = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { display: Array.from(document.querySelectorAll(".type-value"))[1].textContent, fontSize: s.fontSize, writer: document.querySelector("#writer").clientWidth, sheet: document.querySelector("#sheet").getBoundingClientRect().width, minusDisabled: document.querySelector("#size-minus").disabled }; })()`);
+    await setRange("#size-range", 18);
+    await ev(`document.querySelector("#size-plus").click()`);
     await wait(120);
-    const number45 = await ev(`(() => ({ value: document.querySelector("#typography-chars").value, display: document.querySelector("#typography-chars-value").textContent, measured: 0 }))()`);
-    const measure45 = await measureLine("");
-    check("每行字数数字输入即时生效（45 字）", number45.value === "45" && number45.display === "45 字" && measure45.chinese === 45, JSON.stringify({ number45, measure45 }));
-    // font size 15-20
-    await setRange("#typography-font-size", 16);
-    const size16 = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { display: document.querySelector("#typography-font-size-value").textContent, fontSize: s.fontSize, lineHeight: s.lineHeight, width: document.querySelector(".manuscript").getBoundingClientRect().width, chars: document.querySelector("#typography-chars").value }; })()`);
-    await setRange("#typography-font-size", 20);
-    const size20 = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { fontSize: s.fontSize, lineHeight: s.lineHeight }; })()`);
-    await setRange("#typography-font-size", 18);
-    check("字号滑块 15–20 生效且不改变每行字数设置，行高按字号联动", size16.display === "16 px" && size16.fontSize === "16px" && Math.abs(parseFloat(size16.lineHeight) - 29.44) < 0.05 && size16.chars === "45" && size20.fontSize === "20px" && Math.abs(parseFloat(size20.lineHeight) - 36.8) < 0.05, JSON.stringify({ size16, size20 }));
-    // line height three levels
-    await ev(`document.querySelector('[data-line-height="compact"]').click()`);
+    const sizePlus = await ev(`document.querySelector("#size-range").value`);
+    await ev(`document.querySelector("#size-minus").click()`);
     await wait(120);
-    const lhCompact = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { checked: document.querySelector('[data-line-height="compact"]').getAttribute("aria-checked"), lineHeight: s.lineHeight, width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
-    await ev(`document.querySelector('[data-line-height="relaxed"]').click()`);
+    const sizeBack = await ev(`document.querySelector("#size-range").value`);
+    check("字号 15–20 滑块/±/边界生效并联动列宽（20px→774、15px→580）且不改每行字数", size20.display === "20 px" && size20.fontSize === "20px" && Math.abs(parseFloat(size20.lineHeight) - 36.8) < 0.05 && Math.abs(size20.writer - 773) <= 1 && Math.abs(size20.sheet - 901) <= 1 && size20.valuetext === "20 像素" && size20.plusDisabled && size15.display === "15 px" && size15.fontSize === "15px" && Math.abs(size15.writer - 580) <= 1 && Math.abs(size15.sheet - 708) <= 1 && size15.minusDisabled && sizePlus === "19" && sizeBack === "18", JSON.stringify({ size20, size15, sizePlus, sizeBack }));
+    // line-height cards
+    const lhCards = await ev(`(() => { const cards = Array.from(document.querySelectorAll("#lh-pick .type-pick-item")); const r = cards[0].getBoundingClientRect(); const pick = document.querySelector("#lh-pick"); const ps = getComputedStyle(pick); return { w: r.width, h: r.height, radius: getComputedStyle(cards[0]).borderRadius, snap: ps.scrollSnapType, scrollbar: ps.scrollbarWidth, names: cards.map((c) => c.textContent.trim()), count: cards.length }; })()`);
+    await ev(`document.querySelector('[data-lh="compact"]').click()`);
+    await wait(140);
+    const lhCompact = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); const b = document.querySelector('[data-lh="compact"]'); return { checked: b.getAttribute("aria-checked"), tab: b.tabIndex, lineHeight: s.lineHeight, width: document.querySelector("#writer").clientWidth, bg: getComputedStyle(b).backgroundColor, color: getComputedStyle(b).color }; })()`);
+    await ev(`document.querySelector('[data-lh="relaxed"]').click()`);
+    await wait(140);
+    const lhRelaxed = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { checked: document.querySelector('[data-lh="relaxed"]').getAttribute("aria-checked"), lineHeight: s.lineHeight, width: document.querySelector("#writer").clientWidth }; })()`);
+    await ev(`document.querySelector('[data-lh="body"]').click()`);
     await wait(120);
-    const lhRelaxed = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { checked: document.querySelector('[data-line-height="relaxed"]').getAttribute("aria-checked"), lineHeight: s.lineHeight, width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
-    await ev(`document.querySelector('[data-line-height="body"]').click()`);
-    await wait(100);
-    check("行距三档（紧凑1.60 / 正文1.84 / 舒展2.05）生效且不改变列宽", lhCompact.checked === "true" && Math.abs(parseFloat(lhCompact.lineHeight) - 28.8) < 0.05 && lhRelaxed.checked === "true" && Math.abs(parseFloat(lhRelaxed.lineHeight) - 36.9) < 0.05 && Math.abs(lhCompact.width - lhRelaxed.width) < 0.1, JSON.stringify({ lhCompact, lhRelaxed }));
-    // fonts
-    const fontResults = [];
-    for (const [font, expected] of [["songti", "Songti SC"], ["heiti", "PingFang SC"], ["kaiti", "Kaiti SC"], ["system", "-apple-system"]]) {
-      await ev(`document.querySelector('[data-font-family="${font}"]').click()`);
-      await wait(100);
-      const info = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { checked: document.querySelector('[data-font-family="${font}"]').getAttribute("aria-checked"), fontFamily: s.fontFamily, fontSize: s.fontSize, width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
-      fontResults.push({ font, expected, ...info });
-    }
-    check("字体四档（宋体/黑体/楷体/系统字体）生效且不影响字号/列宽", fontResults.every((r) => r.checked === "true" && r.fontFamily.includes(r.expected) && r.fontSize === "18px") && new Set(fontResults.map((r) => r.width)).size === 1, JSON.stringify(fontResults));
-    // reset + set custom last-elevator typography
-    await ev(`document.querySelector('[data-ux="typography-reset"]').click()`);
-    await wait(150);
-    const resetState = await ev(`(() => ({ chars: document.querySelector("#typography-chars").value, size: document.querySelector("#typography-font-size").value, lh: document.querySelector('[data-line-height="body"]').getAttribute("aria-checked"), font: document.querySelector('[data-font-family="system"]').getAttribute("aria-checked") }))()`);
-    check("恢复默认：38 字 / 18px / 正文 / 系统字体", resetState.chars === "38" && resetState.size === "18" && resetState.lh === "true" && resetState.font === "true", JSON.stringify(resetState));
-    // set last-elevator custom values
-    await setRange("#typography-chars", 30);
-    await setRange("#typography-font-size", 16);
-    await ev(`document.querySelector('[data-line-height="relaxed"]').click()`);
+    await ev(`document.querySelector('[data-lh="body"]').focus()`);
+    await cdp.key("ArrowRight", "ArrowRight", 0, 39);
     await wait(120);
-    await ev(`document.querySelector('[data-font-family="kaiti"]').click()`);
-    await wait(150);
-    const lastCustom = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.typography") || "null"); return { stored, fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily, width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
-    check("作品级排版持久化：每行30字/16px/舒展/楷体即时生效并写入 inkstone.project.<id>.typography", lastCustom.stored && lastCustom.stored.charsPerLine === 30 && lastCustom.stored.fontSize === 16 && lastCustom.stored.lineHeight === "relaxed" && lastCustom.stored.fontFamily === "kaiti" && lastCustom.fontSize === "16px" && Math.abs(parseFloat(lastCustom.lineHeight) - 32.8) < 0.05 && lastCustom.fontFamily.includes("Kaiti SC") && Math.abs(lastCustom.width - 489) <= 2, JSON.stringify(lastCustom));
+    const lhKey = await ev(`({ relaxed: document.querySelector('[data-lh="relaxed"]').getAttribute("aria-checked"), active: document.activeElement?.dataset?.lh, lineHeight: getComputedStyle(document.querySelector("#writer")).lineHeight })`);
+    await cdp.key("Home", "Home", 0, 36);
+    await wait(120);
+    const lhHome = await ev(`({ compact: document.querySelector('[data-lh="compact"]').getAttribute("aria-checked"), lineHeight: getComputedStyle(document.querySelector("#writer")).lineHeight })`);
+    await cdp.key("End", "End", 0, 35);
+    await wait(120);
+    const lhEnd = await ev(`({ relaxed: document.querySelector('[data-lh="relaxed"]').getAttribute("aria-checked"), lineHeight: getComputedStyle(document.querySelector("#writer")).lineHeight })`);
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    check("行距横向 scroll-snap 选择器：88×46卡片/隐藏滚动条/三档点击与键盘生效、选中 tint+accent、不改变列宽", lhCards.count === 3 && lhCards.w === 88 && lhCards.h === 46 && lhCards.radius === "14px" && lhCards.snap.includes("x mandatory") && !lhCards.scrollbar.includes("auto") && lhCards.names.join(",") === "紧凑1.60,正文1.84,舒展2.05" && lhCompact.checked === "true" && lhCompact.tab === 0 && lhCompact.bg === "rgb(237, 237, 240)" && lhCompact.color === "rgb(0, 102, 204)" && Math.abs(parseFloat(lhCompact.lineHeight) - 28.8) < 0.05 && lhRelaxed.checked === "true" && Math.abs(parseFloat(lhRelaxed.lineHeight) - 36.9) < 0.05 && Math.abs(lhCompact.width - lhRelaxed.width) < 0.1 && lhKey.relaxed === "true" && lhKey.active === "relaxed" && Math.abs(parseFloat(lhKey.lineHeight) - 36.9) < 0.05 && lhHome.compact === "true" && Math.abs(parseFloat(lhHome.lineHeight) - 28.8) < 0.05 && lhEnd.relaxed === "true" && Math.abs(parseFloat(lhEnd.lineHeight) - 36.9) < 0.05, JSON.stringify({ lhCards, lhCompact, lhRelaxed, lhKey, lhHome, lhEnd }));
+    // font cards
+    const fontCards = await ev(`(() => { const cards = Array.from(document.querySelectorAll("#font-pick .type-pick-item")); const r = cards[0].getBoundingClientRect(); const pick = document.querySelector("#font-pick"); const ps = getComputedStyle(pick); const glyph = cards[0].querySelector(".pick-glyph"); return { w: r.width, h: r.height, radius: getComputedStyle(cards[0]).borderRadius, snap: ps.scrollSnapType, count: cards.length, labels: cards.map((c) => c.querySelector(".pick-name").textContent), glyphSize: getComputedStyle(glyph).fontSize, scrollW: pick.scrollWidth, clientW: pick.clientWidth }; })()`);
+    const fontScrollBefore = await ev(`document.querySelector("#font-pick").scrollLeft`);
+    await ev(`document.querySelector("#font-pick").dispatchEvent(new WheelEvent("wheel", { deltaY: 80, bubbles: true, cancelable: true }))`);
+    await wait(160);
+    const fontScrollAfter = await ev(`document.querySelector("#font-pick").scrollLeft`);
+    await ev(`document.querySelector("#font-pick").scrollLeft = 0`);
+    await ev(`document.querySelector('[data-font="songti"]').click()`);
+    await wait(140);
+    const fontSongti = await ev(`(() => { const b = document.querySelector('[data-font="songti"]'); const s = getComputedStyle(document.querySelector("#writer")); return { checked: b.getAttribute("aria-checked"), tab: b.tabIndex, font: s.fontFamily, bg: getComputedStyle(b).backgroundColor, color: getComputedStyle(b).color, glyphFont: getComputedStyle(b.querySelector(".pick-glyph")).fontFamily }; })()`);
+    await ev(`document.querySelector('[data-font="songti"]').focus()`);
+    await cdp.key("ArrowRight", "ArrowRight", 0, 39);
+    await wait(140);
+    await cdp.key("End", "End", 0, 35);
+    await wait(180);
+    const fontKeyEnd = await ev(`(() => { const k = document.querySelector('[data-font="kaiti"]'); const s = getComputedStyle(document.querySelector("#writer")); return { kaiti: k.getAttribute("aria-checked"), active: document.activeElement?.dataset?.font, font: s.fontFamily, tabs: Array.from(document.querySelectorAll('[data-font]')).map((b) => b.tabIndex), scrollLeft: document.querySelector("#font-pick").scrollLeft }; })()`);
+    await cdp.key("Home", "Home", 0, 36);
+    await wait(140);
+    const fontKeyHome = await ev(`document.querySelector('[data-font="system"]').getAttribute("aria-checked")`);
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(140);
+    const resetAfter = await ev(`({ chars: document.querySelector("#chars-range").value, size: document.querySelector("#size-range").value, lh: document.querySelector('[data-lh="body"]').getAttribute("aria-checked"), font: document.querySelector('[data-font="system"]').getAttribute("aria-checked"), open: !document.querySelector("#type-popover").hidden, writer: { font: getComputedStyle(document.querySelector("#writer")).fontFamily, size: getComputedStyle(document.querySelector("#writer")).fontSize, line: getComputedStyle(document.querySelector("#writer")).lineHeight } })`);
+    check("字体横向 scroll-snap 选择器：72×62/22px 墨字/4档可滚轮横滚、点击与键盘生效；恢复默认保持浮层打开", fontCards.count === 4 && fontCards.w === 72 && fontCards.h === 62 && fontCards.radius === "14px" && fontCards.snap.includes("x mandatory") && fontCards.labels.join(",") === "系统,宋体,黑体,楷体" && fontCards.glyphSize === "22px" && fontCards.scrollW > fontCards.clientW && fontScrollAfter > fontScrollBefore && fontSongti.checked === "true" && fontSongti.font.includes("Songti SC") && fontSongti.bg === "rgb(237, 237, 240)" && fontSongti.color === "rgb(0, 102, 204)" && fontSongti.glyphFont.includes("Songti SC") && fontKeyEnd.kaiti === "true" && fontKeyEnd.active === "kaiti" && fontKeyEnd.font.includes("Kaiti SC") && JSON.stringify(fontKeyEnd.tabs) === JSON.stringify([-1,-1,-1,0]) && fontKeyEnd.scrollLeft > 0 && fontKeyHome === "true" && resetAfter.chars === "38" && resetAfter.size === "18" && resetAfter.lh === "true" && resetAfter.font === "true" && resetAfter.open && resetAfter.writer.size === "18px" && Math.abs(parseFloat(resetAfter.writer.line) - 33.12) < 0.05, JSON.stringify({ fontCards, fontScrollBefore, fontScrollAfter, fontSongti, fontKeyEnd, fontKeyHome, resetAfter }));
+    // Esc closes and restores focus to Aa
     await cdp.key("Escape", "Escape", 0, 27);
+    await wait(160);
+    check("Esc 关闭 Aa 浮层并把焦点还给 Aa 按钮", await ev(`document.querySelector("#type-popover").hidden && document.activeElement?.id === "type-anchor" && document.querySelector("#type-anchor").getAttribute("aria-expanded") === "false"`));
+    // 1280×800: flip left, drag-lock popover, pointerup repositions, outside click restores focus
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+    await wait(260);
+    await ev(`window.dispatchEvent(new Event("resize"))`);
+    await wait(160);
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "1280 type popover");
     await wait(200);
+    const flip1280 = await ev(`(() => { const pop = document.querySelector("#type-popover"); const r = pop.getBoundingClientRect(); const a = document.querySelector("#type-anchor").getBoundingClientRect(); const w = document.querySelector("#writer").getBoundingClientRect(); const sheet = document.querySelector("#sheet").getBoundingClientRect(); return { side: pop.dataset.side, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, anchorLeft: a.left, anchorCenter: a.left + a.width / 2, sheetRight: sheet.right, sheetW: sheet.width, writerW: w.width, writerRight: w.right, fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, coversWriter: r.left < w.right, overflow: document.documentElement.scrollWidth <= innerWidth }; })()`);
+    check("1280×800 默认38字：纸页824/正文696无溢出；Aa 浮层向右空间不足时向左翻转、可临时盖住部分正文但不遮 Aa、不出视口", Math.abs(flip1280.sheetW - 824) <= 1 && Math.abs(flip1280.writerW - 696) <= 1 && flip1280.side === "left" && flip1280.right <= flip1280.anchorLeft - 4 && flip1280.width === 320 && flip1280.fits && flip1280.coversWriter && Math.abs(flip1280.anchorCenter - flip1280.sheetRight) <= 1 && flip1280.overflow, JSON.stringify(flip1280));
+    const dragBefore = await ev(`(() => { const pop = document.querySelector("#type-popover"); const range = document.querySelector("#chars-range"); range.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); return { left: pop.dataset.left, side: pop.dataset.side, rectLeft: pop.getBoundingClientRect().left }; })()`);
+    await setRange("#chars-range", 30);
+    const dragDuring = await ev(`(() => { const pop = document.querySelector("#type-popover"); return { left: pop.dataset.left, side: pop.dataset.side, rectLeft: pop.getBoundingClientRect().left, value: document.querySelector("#chars-range").value, writer: document.querySelector("#writer").clientWidth }; })()`);
+    await ev(`window.dispatchEvent(new PointerEvent("pointerup"))`);
+    await wait(200);
+    const dragAfter = await ev(`(() => { const pop = document.querySelector("#type-popover"); const r = pop.getBoundingClientRect(); return { left: pop.dataset.left, side: pop.dataset.side, rectLeft: r.left, fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; })()`);
+    check("拖动滑块期间浮层不重排（保持锁定位置），pointerup 后按新列宽归位/翻转", dragDuring.left === dragBefore.left && dragDuring.rectLeft === dragBefore.rectLeft && dragDuring.value === "30" && Math.abs(dragDuring.writer - 550) <= 1 && dragAfter.left !== dragDuring.left && dragAfter.side !== "left" && dragAfter.fits, JSON.stringify({ dragBefore, dragDuring, dragAfter }));
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(220);
+    const dragReset = await ev(`(() => { const pop = document.querySelector("#type-popover"); const r = pop.getBoundingClientRect(); const a = document.querySelector("#type-anchor").getBoundingClientRect(); return { side: pop.dataset.side, right: r.right, anchorLeft: a.left, value: document.querySelector("#chars-range").value, fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; })()`);
+    check("恢复默认后浮层位置重新归位（1280 重回左侧翻转）", dragReset.value === "38" && dragReset.side === "left" && dragReset.right <= dragReset.anchorLeft - 4 && dragReset.fits, JSON.stringify(dragReset));
+    await cdp.clickAt(24, 420);
+    await wait(180);
+    const outsideClose = await ev(`({ hidden: document.querySelector("#type-popover").hidden, focus: document.activeElement?.id === "type-anchor", expanded: document.querySelector("#type-anchor").getAttribute("aria-expanded") })`);
+    check("点击空白画布关闭 Aa 浮层并把焦点还给 Aa", outsideClose.hidden && outsideClose.focus && outsideClose.expanded === "false", JSON.stringify(outsideClose));
+    // 900×640 narrow geometry + popover flip left
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 640, deviceScaleFactor: 2, mobile: false });
+    await wait(260);
+    await ev(`document.querySelector("#viewport").scrollTop = 0;`);
+    await wait(120);
+    const narrow = await ev(`(() => {
+      const sheet = document.querySelector("#sheet"); const sr = sheet.getBoundingClientRect();
+      const wr = document.querySelector("#writer").getBoundingClientRect();
+      const a = document.querySelector("#type-anchor").getBoundingClientRect();
+      const tools = document.querySelector("#tools").getBoundingClientRect();
+      const work = document.querySelector(".work").getBoundingClientRect();
+      const pill = document.querySelector("#add-chapter-pill"); const pr = pill.getBoundingClientRect();
+      return { sheetW: sr.width, writerW: wr.width, radius: getComputedStyle(sheet).borderRadius, padding: getComputedStyle(sheet).padding, aaRight: a.right, aaTop: a.top, toolsRight: tools.right, toolsLeft: tools.left, workRight: work.right, pillH: pr.height, pillLabel: getComputedStyle(pill.querySelector(".add-chapter-label")).display, overflow: document.documentElement.scrollWidth <= innerWidth };
+    })()`);
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "900 popover");
+    await wait(200);
+    const narrowPop = await ev(`(() => { const pop = document.querySelector("#type-popover"); const r = pop.getBoundingClientRect(); const a = document.querySelector("#type-anchor").getBoundingClientRect(); return { side: pop.dataset.side, width: r.width, left: r.left, right: r.right, top: r.top, bottom: r.bottom, anchorLeft: a.left, anchorRight: a.right, fits: r.left >= 12 && r.top >= 70 && r.right <= innerWidth && r.bottom <= innerHeight, leftOfAnchor: r.right <= a.left - 4 }; })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(140);
+    check("900×640：纸页752/正文696、圆角22、padding 36/28/92、Aa 贴视口右10px、＋新章胶囊不换行、无溢出", Math.abs(narrow.sheetW - 752) <= 1.5 && Math.abs(narrow.writerW - 696) <= 2 && narrow.radius === "22px" && narrow.padding === "36px 28px 92px" && Math.abs(narrow.aaRight - (900 - 10)) <= 1 && Math.abs(narrow.aaTop - (640 * 0.38 - 18)) <= 1 && narrow.toolsRight <= 900 - 20 && narrow.workRight < narrow.toolsLeft && Math.abs(narrow.pillH - 30) < 0.5 && narrow.pillLabel !== "none" && narrow.overflow, JSON.stringify(narrow));
+    check("900×640 下 Aa 浮层宽320翻转到按钮左侧且在视口内、不遮 Aa", narrowPop.width === 320 && narrowPop.side === "left" && narrowPop.leftOfAnchor && narrowPop.fits, JSON.stringify(narrowPop));
+    // 420×640 narrowest: capsule collapses to icon, pill collapses to icon, no overflow
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 420, height: 640, deviceScaleFactor: 2, mobile: false });
+    await wait(240);
+    const narrow420 = await ev(`(() => { const seg = document.querySelector("#new-work-seg").getBoundingClientRect(); const sep = getComputedStyle(document.querySelector("#tools-sep")).display; const pill = document.querySelector("#add-chapter-pill").getBoundingClientRect(); const label = getComputedStyle(document.querySelector("#add-chapter-pill .add-chapter-label")).display; return { segW: seg.width, segLabel: getComputedStyle(document.querySelector(".new-work-label")).display, sep, pillW: pill.width, pillLabel: label, aria: document.querySelector("#new-work-seg").getAttribute("aria-label"), overflow: document.documentElement.scrollWidth <= innerWidth }; })()`);
+    check("420×640 极窄窗：新建作品主段与＋新章胶囊收为图标、分隔线隐藏、无溢出", Math.abs(narrow420.segW - 39) < 0.5 && narrow420.segLabel === "none" && narrow420.sep === "none" && Math.abs(narrow420.pillW - 30) < 0.5 && narrow420.pillLabel === "none" && narrow420.aria === "新建作品" && narrow420.overflow, JSON.stringify(narrow420));
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await wait(260);
+
+    // ------------------------------------------------------------------
+    // 34. Typography persistence, per-work isolation, narrow 30-char layout
+    // ------------------------------------------------------------------
+    await ev(`document.querySelectorAll(".segment")[6]?.click()`);
+    await wait(320);
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type popover persist");
+    await wait(160);
+    await setRange("#chars-range", 30);
+    await setRange("#size-range", 16);
+    await ev(`document.querySelector('[data-lh="relaxed"]').click()`);
+    await wait(120);
+    await ev(`document.querySelector('[data-font="kaiti"]').click()`);
+    await wait(160);
+    const lastCustom = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); const stored = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.typography") || "null"); return { stored, fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily, writer: document.querySelector("#writer").clientWidth, sheet: document.querySelector("#sheet").getBoundingClientRect().width }; })()`);
+    check("作品级排版持久化：每行30字/16px/舒展/楷体即时生效并写入 inkstone.project.<id>.typography", lastCustom.stored && lastCustom.stored.charsPerLine === 30 && lastCustom.stored.fontSize === 16 && lastCustom.stored.lineHeight === "relaxed" && lastCustom.stored.fontFamily === "kaiti" && lastCustom.fontSize === "16px" && Math.abs(parseFloat(lastCustom.lineHeight) - 32.8) < 0.05 && lastCustom.fontFamily.includes("Kaiti SC") && Math.abs(lastCustom.writer - 489) <= 1 && Math.abs(lastCustom.sheet - 617) <= 1, JSON.stringify(lastCustom));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(180);
     // search & note locate still work at 30 chars
     await cdp.combo(true, false, false, "f", "KeyF", 70);
     await waitFor(`Boolean(document.querySelector(".search-dialog"))`, 3000, "search narrow column");
@@ -2799,76 +3098,68 @@ async function main() {
     const searchNarrow = await ev(`document.querySelectorAll(".search-dialog .result").length`);
     await cdp.key("ArrowDown", "ArrowDown", 0, 40);
     await cdp.key("Enter", "Enter", 0, 13);
-    await wait(300);
-    const searchNarrowSelected = await ev(`(() => { const e = document.querySelector("#writer"); return { selected: e.value.slice(e.selectionStart, e.selectionEnd), width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
+    await wait(320);
+    const searchNarrowSelected = await ev(`(() => { const e = document.querySelector("#writer"); return { selected: e.value.slice(e.selectionStart, e.selectionEnd), writer: document.querySelector("#writer").clientWidth }; })()`);
+    await ev(`document.querySelector("#viewport").scrollTop = 0;`);
     await selectEditor(2, 6);
-    await wait(150);
+    await wait(140);
     const selectionVisibleNarrow = await ev(`Boolean(document.querySelector("#selection"))`);
-    await clickSelector("#selection");
+    await ev(`document.querySelector("#selection")?.click()`);
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-newnote"))`, 3000, "note narrow column");
     await setInputValue("#new-note", "30字列宽批注。");
-    await clickSelector(".panel-dialog .primary");
-    await wait(150);
-    await cdp.combo(true, false, false, "f", "KeyF", 70); // close? ignore; just use notes button
-    await cdp.key("Escape", "Escape", 0, 27);
-    await wait(100);
+    await ev(`document.querySelector(".panel-dialog .primary").click()`);
+    await wait(160);
     await ev(`document.querySelector('[data-action="notes"]').click()`);
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-notes"))`, 3000, "notes narrow column");
     await ev(`document.querySelector(".note-locate")?.click()`);
     await wait(180);
-    const noteLocateNarrow = await ev(`(() => { const e = document.querySelector("#writer"); return { start: e.selectionStart, end: e.selectionEnd, selected: e.value.slice(e.selectionStart, e.selectionEnd) }; })()`);
-    check("30 字窄列宽下搜索跳转选中、选区浮条与批注定位仍正常", searchNarrow === 1 && searchNarrowSelected.selected === "新章正文" && selectionVisibleNarrow && noteLocateNarrow.selected === "新章正文", JSON.stringify({ searchNarrow, searchNarrowSelected, selectionVisibleNarrow, noteLocateNarrow }));
+    const noteLocateNarrow = await ev(`(() => { const e = document.querySelector("#writer"); return { selected: e.value.slice(e.selectionStart, e.selectionEnd) }; })()`);
+    check("30字窄列宽下搜索跳转选中、选区浮条与批注定位仍正常", searchNarrow === 1 && searchNarrowSelected.selected === "新章正文" && Math.abs(searchNarrowSelected.writer - 489) <= 1 && selectionVisibleNarrow && noteLocateNarrow.selected === "新章正文", JSON.stringify({ searchNarrow, searchNarrowSelected, selectionVisibleNarrow, noteLocateNarrow }));
     // switch to rooftop: defaults fallback, set separate typography
     await ev(`document.querySelector(".work").click()`);
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works for typography switch");
     await ev(`document.querySelector('[data-work="rooftop-library"]').click()`);
-    await wait(450);
+    await wait(480);
     await cdp.combo(true, false, true, "p", "KeyP", 80);
-    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-typography[open]"))`, 3000, "rooftop typography");
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 3000, "rooftop typography");
+    await wait(160);
+    const rooftopDefault = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { chars: document.querySelector("#chars-range").value, size: document.querySelector("#size-range").value, lh: document.querySelector('[data-lh="body"]').getAttribute("aria-checked"), font: document.querySelector('[data-font="system"]').getAttribute("aria-checked"), fontSize: s.fontSize, lineHeight: s.lineHeight, writer: document.querySelector("#writer").clientWidth, sheet: document.querySelector("#sheet").getBoundingClientRect().width }; })()`);
+    check("旧作品无排版设置时回落默认值（38字/18px/正文/系统字体）", rooftopDefault.chars === "38" && rooftopDefault.size === "18" && rooftopDefault.lh === "true" && rooftopDefault.font === "true" && rooftopDefault.fontSize === "18px" && Math.abs(parseFloat(rooftopDefault.lineHeight) - 33.12) < 0.05 && Math.abs(rooftopDefault.writer - 696) <= 1 && Math.abs(rooftopDefault.sheet - 824) <= 1, JSON.stringify(rooftopDefault));
+    await setRange("#chars-range", 60);
+    await ev(`document.querySelector('[data-lh="compact"]').click()`);
     await wait(120);
-    const rooftopDefault = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { chars: document.querySelector("#typography-chars").value, size: document.querySelector("#typography-font-size").value, lh: document.querySelector('[data-line-height="body"]').getAttribute("aria-checked"), font: document.querySelector('[data-font-family="system"]').getAttribute("aria-checked"), fontSize: s.fontSize, lineHeight: s.lineHeight, width: document.querySelector(".manuscript").getBoundingClientRect().width }; })()`);
-    check("旧作品无排版设置时回落默认值（38字/18px/正文/系统字体）", rooftopDefault.chars === "38" && rooftopDefault.size === "18" && rooftopDefault.lh === "true" && rooftopDefault.font === "true" && rooftopDefault.fontSize === "18px" && Math.abs(parseFloat(rooftopDefault.lineHeight) - 33.12) < 0.05 && Math.abs(rooftopDefault.width - 696) <= 2, JSON.stringify(rooftopDefault));
-    await setRange("#typography-chars", 60);
-    await ev(`document.querySelector('[data-line-height="compact"]').click()`);
-    await wait(100);
-    await ev(`document.querySelector('[data-font-family="heiti"]').click()`);
-    await wait(120);
+    await ev(`document.querySelector('[data-font="heiti"]').click()`);
+    await wait(140);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(180);
     // switch back to last-elevator: own typography retained
     await ev(`document.querySelector(".work").click()`);
     await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 3000, "works back typography");
     await ev(`document.querySelector('[data-work="last-elevator"]').click()`);
-    await wait(450);
+    await wait(480);
     await cdp.combo(true, false, true, "p", "KeyP", 80);
-    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-typography[open]"))`, 3000, "last typography reopen");
-    await wait(120);
-    const lastReopen = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { chars: document.querySelector("#typography-chars").value, size: document.querySelector("#typography-font-size").value, lh: document.querySelector('[data-line-height="relaxed"]').getAttribute("aria-checked"), font: document.querySelector('[data-font-family="kaiti"]').getAttribute("aria-checked"), fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily }; })()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 3000, "last typography reopen");
+    await wait(160);
+    const lastReopen = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { chars: document.querySelector("#chars-range").value, size: document.querySelector("#size-range").value, lh: document.querySelector('[data-lh="relaxed"]').getAttribute("aria-checked"), font: document.querySelector('[data-font="kaiti"]').getAttribute("aria-checked"), fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily }; })()`);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(180);
-    check("切换作品各自保留排版：天台借书处独立保存，切回最后一班电梯恢复 30字/16px/舒展/楷体", lastReopen.chars === "30" && lastReopen.size === "16" && lastReopen.lh === "true" && lastReopen.font === "true" && lastReopen.fontSize === "16px" && Math.abs(parseFloat(lastReopen.lineHeight) - 32.8) < 0.05 && lastReopen.fontFamily.includes("Kaiti SC"), JSON.stringify(lastReopen));
+    check("切换作品各自保留排版：天台借书处独立保存，切回最后一班电梯恢复30字/16px/舒展/楷体", lastReopen.chars === "30" && lastReopen.size === "16" && lastReopen.lh === "true" && lastReopen.font === "true" && lastReopen.fontSize === "16px" && Math.abs(parseFloat(lastReopen.lineHeight) - 32.8) < 0.05 && lastReopen.fontFamily.includes("Kaiti SC"), JSON.stringify(lastReopen));
     const rooftopStored = await ev(`JSON.parse(localStorage.getItem("inkstone.project.rooftop-library.typography") || "null")`);
     check("天台借书处独立排版设置已持久化", rooftopStored && rooftopStored.charsPerLine === 60 && rooftopStored.lineHeight === "compact" && rooftopStored.fontFamily === "heiti" && rooftopStored.fontSize === 18, JSON.stringify(rooftopStored));
     // reload persistence
     await reload();
-    await wait(300);
-    const afterTypoReload = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { work: document.querySelector("#work-name").textContent, fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily, stored: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.typography") || "null") }; })()`);
+    await wait(320);
+    const afterTypoReload = await ev(`(() => { const s = getComputedStyle(document.querySelector("#writer")); return { work: document.querySelector("#work-name").textContent, fontSize: s.fontSize, lineHeight: s.lineHeight, fontFamily: s.fontFamily, writer: document.querySelector("#writer").clientWidth, stored: JSON.parse(localStorage.getItem("inkstone.project.last-elevator.typography") || "null") }; })()`);
     await cdp.combo(true, false, true, "p", "KeyP", 80);
-    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-typography[open]"))`, 3000, "typography after reload");
-    await wait(120);
-    const typoReloadOpen = await ev(`({ chars: document.querySelector("#typography-chars").value, size: document.querySelector("#typography-font-size").value, lh: document.querySelector('[data-line-height="relaxed"]').getAttribute("aria-checked"), font: document.querySelector('[data-font-family="kaiti"]').getAttribute("aria-checked") })`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 3000, "typography after reload");
+    await wait(160);
+    const typoReloadOpen = await ev(`({ chars: document.querySelector("#chars-range").value, size: document.querySelector("#size-range").value, lh: document.querySelector('[data-lh="relaxed"]').getAttribute("aria-checked"), font: document.querySelector('[data-font="kaiti"]').getAttribute("aria-checked") })`);
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(150);
-    check("重开后排版设置保留（每行30字/16px/舒展/楷体）", afterTypoReload.work === "最后一班电梯" && afterTypoReload.fontSize === "16px" && Math.abs(parseFloat(afterTypoReload.lineHeight) - 32.8) < 0.05 && afterTypoReload.fontFamily.includes("Kaiti SC") && typoReloadOpen.chars === "30" && typoReloadOpen.size === "16" && typoReloadOpen.lh === "true" && typoReloadOpen.font === "true", JSON.stringify({ afterTypoReload, typoReloadOpen }));
-    // Narrow viewport: typography modal and custom select menu remain within viewport/visible
+    check("重开后排版设置保留（每行30字/16px/舒展/楷体）", afterTypoReload.work === "最后一班电梯" && afterTypoReload.fontSize === "16px" && Math.abs(parseFloat(afterTypoReload.lineHeight) - 32.8) < 0.05 && afterTypoReload.fontFamily.includes("Kaiti SC") && Math.abs(afterTypoReload.writer - 489) <= 1 && typoReloadOpen.chars === "30" && typoReloadOpen.size === "16" && typoReloadOpen.lh === "true" && typoReloadOpen.font === "true", JSON.stringify({ afterTypoReload, typoReloadOpen }));
+    // Narrow viewport settings select menu within viewport
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 640, deviceScaleFactor: 2, mobile: false });
-    await wait(220);
-    await cdp.combo(true, false, true, "p", "KeyP", 80);
-    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-typography[open]"))`, 3000, "narrow typography");
-    await wait(100);
-    const narrowTypo = await ev(`(() => { const r = document.querySelector("dialog.modal.mode-typography").getBoundingClientRect(); const body = document.querySelector("dialog.modal.mode-typography .modal-body"); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, bodyOverflow: getComputedStyle(body).overflowY, scrollable: body.scrollHeight >= body.clientHeight, docOverflow: document.documentElement.scrollWidth <= innerWidth }; })()`);
-    await cdp.key("Escape", "Escape", 0, 27);
-    await wait(180);
+    await wait(240);
     await cdp.combo(true, false, false, ",", "Comma", 188);
     await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "narrow settings select");
     await wait(120);
@@ -2881,8 +3172,147 @@ async function main() {
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(150);
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await wait(240);
+    check("900×640 窄屏下设置自定义下拉菜单在视口内且可点选", narrowMenu.fits && narrowMenu.hit, JSON.stringify(narrowMenu));
+
+    // ------------------------------------------------------------------
+    // 35. Mutex, focus mode hides new entries + paper border, shortcuts guards
+    // ------------------------------------------------------------------
+    await cdp.combo(true, false, true, "p", "KeyP", 80);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type open for mutex");
+    await ev(`document.querySelector('[data-action="search"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".search-dialog"))`, 3000, "search over type");
+    await wait(140);
+    const mutexSearch = await ev(`({ typeOpen: !document.querySelector("#type-popover").hidden, searchOpen: Boolean(document.querySelector(".search-dialog")), inputFocus: document.activeElement?.id === "query" })`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(160);
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type reopen mutex");
+    await ev(`document.querySelector("#new-work-seg").click()`);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work over type");
+    const mutexNewWork = await ev(`({ typeOpen: !document.querySelector("#type-popover").hidden, newWorkOpen: !document.querySelector("#new-work-popover").hidden, inputFocus: document.activeElement?.id === "nw-input" })`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(160);
+    check("Aa 浮层与搜索/新建作品浮层互斥（同一时刻仅开一个）", !mutexSearch.typeOpen && mutexSearch.searchOpen && mutexSearch.inputFocus && !mutexNewWork.typeOpen && mutexNewWork.newWorkOpen && mutexNewWork.inputFocus, JSON.stringify({ mutexSearch, mutexNewWork }));
+    // new work open → more menu closes new work
+    await cdp.combo(true, true, false, "n", "KeyN", 78);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work open for mutex");
+    await cdp.combo(true, false, false, "/", "Slash", 191);
+    await waitFor(`Boolean(document.querySelector("#more-menu") && !document.querySelector("#more-menu").hidden)`, 2000, "more over new work");
+    const mutexMore = await ev(`({ newWorkOpen: !document.querySelector("#new-work-popover").hidden, moreOpen: !document.querySelector("#more-menu").hidden })`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(140);
+    check("更多菜单与新建作品浮层互斥", !mutexMore.newWorkOpen && mutexMore.moreOpen, JSON.stringify(mutexMore));
+    // click outside new work restores focus to anchor
+    await ev(`document.querySelector("#new-work-seg").click()`);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work outside click");
+    await wait(100);
+    await cdp.clickAt(24, 420);
+    await wait(160);
+    const nwOutside = await ev(`({ hidden: document.querySelector("#new-work-popover").hidden, focus: document.activeElement?.id === "new-work-seg", expanded: document.querySelector("#new-work-seg").getAttribute("aria-expanded") })`);
+    check("点击空白画布关闭新建作品浮层并把焦点还给「＋ 新建作品」", nwOutside.hidden && nwOutside.focus && nwOutside.expanded === "false", JSON.stringify(nwOutside));
+    // focus mode hides new entries and paper border
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type open before focus");
+    await cdp.combo(true, false, true, "e", "KeyE", 69);
+    await wait(260);
+    const focusNew = await ev(`(() => {
+      const root = document.querySelector(".white-app");
+      const hidden = (sel) => { const el = document.querySelector(sel); if (!el) return true; const s = getComputedStyle(el); return s.display === "none" || el.getBoundingClientRect().width === 0; };
+      return {
+        focus: root.classList.contains("focus"),
+        sheetShadow: getComputedStyle(document.querySelector("#sheet")).boxShadow,
+        newWork: hidden("#new-work-seg"), toolsSep: hidden("#tools-sep"), topLead: hidden("#top-lead"), typeAnchor: hidden("#type-anchor"), typePopover: hidden("#type-popover"), newWorkPopover: hidden("#new-work-popover"), search: hidden('[data-action="search"]'), notes: hidden('[data-action="notes"]'), deck: hidden("#deck"), more: hidden("#more-wrap"), focusBtnVisible: !hidden('[data-action="focus"]'), focusLabel: document.querySelector('[data-action="focus"]').getAttribute("aria-label"), typeOpen: !document.querySelector("#type-popover").hidden, overflow: document.documentElement.scrollWidth <= innerWidth,
+      };
+    })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(280);
+    const afterFocusNew = await ev(`(() => { const root = document.querySelector(".white-app"); const seg = document.querySelector("#new-work-seg"); const a = document.querySelector("#type-anchor"); const sheet = document.querySelector("#sheet"); return { focus: root.classList.contains("focus"), newWorkVisible: getComputedStyle(seg).display !== "none", typeAnchorVisible: getComputedStyle(a).display !== "none", deckVisible: getComputedStyle(document.querySelector("#deck")).display !== "none", sheetShadow: getComputedStyle(sheet).boxShadow, typeOpen: !document.querySelector("#type-popover").hidden }; })()`);
+    check("专注态隐藏纸页描边投影与新建作品/Aa/浮层/搜索批注/底栏/更多，仅保留专注退出键；Esc 退出恢复", focusNew.focus && focusNew.sheetShadow === "none" && focusNew.newWork && focusNew.toolsSep && focusNew.topLead && focusNew.typeAnchor && focusNew.typePopover && focusNew.newWorkPopover && focusNew.search && focusNew.notes && focusNew.deck && focusNew.more && focusNew.focusBtnVisible && focusNew.focusLabel === "退出专注" && !focusNew.typeOpen && focusNew.overflow && !afterFocusNew.focus && afterFocusNew.newWorkVisible && afterFocusNew.typeAnchorVisible && afterFocusNew.deckVisible && afterFocusNew.sheetShadow.includes("inset") && !afterFocusNew.typeOpen, JSON.stringify({ focusNew, afterFocusNew }));
+    // shortcut IME guards for ⌘⇧N / ⌘⌥N
+    const segmentsBeforeIme = await ev(`document.querySelectorAll(".segment").length`);
+    await ev(`(() => { const e = document.querySelector("#writer"); e.focus(); e.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); })()`);
+    await cdp.combo(true, false, true, "n", "KeyN", 78);
+    await cdp.combo(true, true, false, "n", "KeyN", 78);
+    await wait(120);
+    const duringIme = await ev(`({ segments: document.querySelectorAll(".segment").length, newWorkOpen: !document.querySelector("#new-work-popover").hidden, editing: Boolean(document.querySelector("input#chapter-name")) })`);
+    await ev(`document.querySelector("#writer").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))`);
+    await wait(100);
+    check("输入法组合期 ⌘⇧N / ⌘⌥N 不误触新建章节/新建作品", duringIme.segments === segmentsBeforeIme && !duringIme.newWorkOpen && !duringIme.editing, JSON.stringify(duringIme));
+    // reset typography to default so chars-minus is enabled, then test ⌘⇧P open focus
+    await ev(`document.querySelector("#type-anchor").click()`);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "type open reset before shortcut");
+    await wait(120);
+    await ev(`document.querySelector("#type-reset").click()`);
+    await wait(120);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(140);
+    // Ctrl/⌘⇧P toggles closed and restores focus to Aa
+    await cdp.combo(true, false, true, "p", "KeyP", 80);
+    await waitFor(`!document.querySelector("#type-popover").hidden`, 2000, "⌘⇧P open");
+    await wait(120);
+    const shortcutOpenFocus = await ev(`document.activeElement?.id === "chars-minus"`);
+    await cdp.combo(true, false, true, "p", "KeyP", 80);
+    await wait(160);
+    const shortcutClosed = await ev(`({ hidden: document.querySelector("#type-popover").hidden, focus: document.activeElement?.id === "type-anchor" })`);
+    check("⌘⇧P 开关 Aa 浮层：打开聚焦字数 −，关闭归还焦点 Aa", shortcutOpenFocus && shortcutClosed.hidden && shortcutClosed.focus, JSON.stringify({ shortcutOpenFocus, shortcutClosed }));
+
+    // ------------------------------------------------------------------
+    // 36. New work click-outside focus policy; ⌘⇧N, title-edit undo, body refusal, focus toast
+    // ------------------------------------------------------------------
+    await cdp.combo(true, true, false, "n", "KeyN", 78);
+    await waitFor(`!document.querySelector("#new-work-popover").hidden`, 2000, "new work open for focusable outside");
+    await wait(120);
+    const writerBox = await ev(`document.querySelector("#writer").getBoundingClientRect().toJSON()`);
+    await cdp.clickAt(writerBox.left + 80, writerBox.top + 20);
+    await wait(160);
+    const nwClickWriter = await ev(`({ hidden: document.querySelector("#new-work-popover").hidden, focusWriter: document.activeElement?.id === "writer", expanded: document.querySelector("#new-work-seg").getAttribute("aria-expanded") })`);
+    check("新建作品浮层点正文等可聚焦控件：关闭但不抢焦点（焦点归正文）", nwClickWriter.hidden && nwClickWriter.focusWriter && nwClickWriter.expanded === "false", JSON.stringify(nwClickWriter));
+    // ⌘⇧N creates chapter + auto title editing; Enter commits and focuses body; undo restores
+    const beforeShortcut = await ev(`({ count: document.querySelectorAll(".segment").length, title: document.querySelector("#chapter-name").textContent, chapterId: document.querySelector('.segment[aria-current="true"]')?.dataset.chapter })`);
+    await cdp.combo(true, false, true, "n", "KeyN", 78);
+    await wait(320);
+    const shortcutCreate = await ev(`(() => { const input = document.querySelector("input#chapter-name"); return { editing: Boolean(input), focus: document.activeElement === input, value: input?.value, selected: input ? input.selectionStart === 0 && input.selectionEnd === 3 : false, segments: document.querySelectorAll(".segment").length, toast: document.querySelector(".wb-toast")?.textContent || "" }; })()`);
+    await cdp.key("Enter", "Enter", 0, 13);
     await wait(220);
-    check("900×640 窄屏下排版浮层与自定义下拉菜单均在视口内、可滚动/可点选且无横向溢出", narrowTypo.fits && narrowTypo.bodyOverflow === "auto" && narrowTypo.scrollable && narrowTypo.docOverflow && narrowMenu.fits && narrowMenu.hit, JSON.stringify({ narrowTypo, narrowMenu }));
+    const shortcutEnter = await ev(`({ h1: document.querySelector("#chapter-name").textContent, editing: Boolean(document.querySelector("input#chapter-name")), focusWriter: document.activeElement?.id === "writer", toast: document.querySelector(".wb-toast")?.textContent || "" })`);
+    await ev(`document.querySelector(".wb-toast .toast-action")?.click()`);
+    await wait(360);
+    const shortcutUndo = await ev(`({ count: document.querySelectorAll(".segment").length, h1: document.querySelector("#chapter-name").textContent, focusWriter: document.activeElement?.id === "writer", toast: Boolean(document.querySelector(".wb-toast")), notice: document.querySelector(".w-toast")?.textContent || "" })`);
+    check("⌘⇧N 新建下一章并进入标题编辑；Enter 提交标题并聚焦正文；撤销恢复原章", shortcutCreate.editing && shortcutCreate.focus && shortcutCreate.value === "新章节" && shortcutCreate.selected && shortcutCreate.segments === beforeShortcut.count + 1 && shortcutCreate.toast.includes("已新建章节") && shortcutCreate.toast.includes("撤销") && shortcutEnter.h1 === "新章节" && !shortcutEnter.editing && shortcutEnter.focusWriter && shortcutEnter.toast.includes("已新建章节") && shortcutUndo.count === beforeShortcut.count && shortcutUndo.h1 === beforeShortcut.title && shortcutUndo.focusWriter && !shortcutUndo.toast && shortcutUndo.notice.includes("已撤销新建章节"), JSON.stringify({ beforeShortcut, shortcutCreate, shortcutEnter, shortcutUndo }));
+    // undo while still editing title exits editing and restores original chapter
+    await cdp.combo(true, false, true, "n", "KeyN", 78);
+    await wait(320);
+    const editingCreated = await ev(`({ editing: Boolean(document.querySelector("input#chapter-name")), focus: document.activeElement?.id === "chapter-name", segments: document.querySelectorAll(".segment").length })`);
+    await ev(`document.querySelector(".wb-toast .toast-action")?.click()`);
+    await wait(360);
+    const editingUndo = await ev(`({ editing: Boolean(document.querySelector("input#chapter-name")), h1: document.querySelector("#chapter-name").textContent, segments: document.querySelectorAll(".segment").length, focusWriter: document.activeElement?.id === "writer", notice: document.querySelector(".w-toast")?.textContent || "" })`);
+    check("标题编辑态撤销：退出编辑并恢复原章", editingCreated.editing && editingCreated.focus && editingCreated.segments === beforeShortcut.count + 1 && !editingUndo.editing && editingUndo.h1 === beforeShortcut.title && editingUndo.segments === beforeShortcut.count && editingUndo.focusWriter && editingUndo.notice.includes("已撤销新建章节"), JSON.stringify({ editingCreated, editingUndo }));
+    // write body -> undo refused with notice, chapter kept
+    await cdp.combo(true, false, true, "n", "KeyN", 78);
+    await wait(320);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(160);
+    await setEditorValue("　　新章正文内容。", 9, 9);
+    await wait(250);
+    const beforeRefuse = await ev(`({ toast: document.querySelector(".wb-toast")?.textContent || "", toastVisible: Boolean(document.querySelector(".wb-toast")), segments: document.querySelectorAll(".segment").length })`);
+    await ev(`document.querySelector(".wb-toast .toast-action")?.click()`);
+    await wait(220);
+    const undoRefused = await ev(`({ notice: document.querySelector(".w-toast")?.textContent || "", segments: document.querySelectorAll(".segment").length, body: document.querySelector("#writer").value, toast: Boolean(document.querySelector(".wb-toast")) })`);
+    check("新章写入正文后撤销被拒绝并提示，章节与正文保留", beforeRefuse.toastVisible && beforeRefuse.segments === beforeShortcut.count + 1 && undoRefused.notice.includes("新章已有内容，无法撤销新建章节") && undoRefused.segments === beforeShortcut.count + 1 && undoRefused.body.includes("新章正文内容") && !undoRefused.toast, JSON.stringify({ beforeRefuse, undoRefused }));
+    // focus mode hides toast (create chapter toast again, enter focus, exit)
+    await cdp.combo(true, false, true, "n", "KeyN", 78);
+    await wait(320);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(160);
+    const toastBeforeFocus = await ev(`Boolean(document.querySelector(".wb-toast"))`);
+    await cdp.combo(true, false, true, "e", "KeyE", 69);
+    await wait(220);
+    const toastInFocus = await ev(`(() => { const t = document.querySelector(".wb-toast"); return { visible: Boolean(t) && getComputedStyle(t).display !== "none", focus: document.querySelector(".white-app").classList.contains("focus"), focusBtn: getComputedStyle(document.querySelector('[data-action="focus"]')).display !== "none" }; })()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(220);
+    const toastAfterFocus = await ev(`(() => { const t = document.querySelector(".wb-toast"); return { visible: Boolean(t) && getComputedStyle(t).display !== "none" }; })()`);
+    check("专注态隐藏 toast，仅保留专注退出键；Esc 退出后 toast 恢复", toastBeforeFocus && !toastInFocus.visible && toastInFocus.focus && toastInFocus.focusBtn && toastAfterFocus.visible, JSON.stringify({ toastBeforeFocus, toastInFocus, toastAfterFocus }));
 
     // ------------------------------------------------------------------
     // 16b. Legacy project data under inkstone.* keys is preserved

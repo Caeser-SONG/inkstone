@@ -13,6 +13,7 @@ const paths = {
   right: '<path d="m9 6 6 6-6 6"/>',
   close: '<path d="m7 7 10 10M17 7 7 17"/>',
   add: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   back: '<path d="m12 7-5 5 5 5m-5-5h8a4 4 0 0 1 4 4"/>',
   cover: '<rect x="5" y="8" width="14" height="15" rx="3"/><path d="m10 5 2-2 2 2M5 21h14"/>',
   roof: '<path d="m3 12 9-7 9 7M6 11v9h12v-9m-9 2h6m-6 3h6"/>',

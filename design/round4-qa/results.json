@@ -1,0 +1,598 @@
+{
+  "generatedAt": "2026-12-20T09:37:23.155Z",
+  "total": 118,
+  "passed": 118,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "纯白 token 未变：canvas/ink/body/accent/current/edge/muted/hover/tint/panel/glass/work-hover/emphasis/focus",
+      "ok": true,
+      "detail": "{\"canvas\":\"#ffffff\",\"ink\":\"#1d1d1f\",\"accent\":\"#0066cc\",\"edge\":\"#d3d3d8\",\"workHover\":\"#f3f3f5\"}"
+    },
+    {
+      "name": "画布 body / .white-app / 纸页 .sheet 均为 #FFFFFF",
+      "ok": true,
+      "detail": "rgb(255, 255, 255) / rgb(255, 255, 255) / rgb(255, 255, 255)"
+    },
+    {
+      "name": "无主题切换 / 无柔灰 / 无鸢尾紫 / 无渐变背景",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "纸页宽度 = 正文列 + 128px（1440×900：824 = 696 + 128），正文列 = --manuscript-width",
+      "ok": true,
+      "detail": "sheet=824, mw=696, writer=696"
+    },
+    {
+      "name": "纸页内边距 52/64/96、圆角 28px、最小高 702px、inset 淡描边 + 双层柔和投影",
+      "ok": true,
+      "detail": "{\"pad\":[\"52px\",\"64px\",\"96px\"],\"radius\":\"28px\",\"minH\":\"702px\"}"
+    },
+    {
+      "name": "1440×900 无横向溢出且纸页在视口内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "主页 5 个锚点齐备：左上作品切换 / 右上主操作胶囊 / 纸页 / 纸页右缘 Aa / 底栏章节导航与更多",
+      "ok": true,
+      "detail": "{\"work\":true,\"sheet\":true,\"anchorCenter\":1132,\"sheetRight\":1132,\"deckInside\":true,\"moreInside\":true,\"pillInsideDeck\":true,\"text\":\"新建作品\"}"
+    },
+    {
+      "name": "方案 A 主操作胶囊：高 52px、padding 6px、圆角 26px、gap 4px、白玻璃 + 1px edge + --float，总宽约 300px（实测 292px）",
+      "ok": true,
+      "detail": "{\"w\":292,\"h\":52,\"pad\":\"6px\",\"radius\":\"26px\",\"gap\":\"4px\"}"
+    },
+    {
+      "name": "胶囊顺序：「＋ 新建作品」段 → 1px×20px 分隔线 → 搜索 → 批注（徽标 2）→ 专注",
+      "ok": true,
+      "detail": "[\"new-work-seg\",\"tools-sep\",\"search-btn\",\"notes-btn\",\"focus-btn\"]"
+    },
+    {
+      "name": "「＋ 新建作品」主段：高 39px、圆角 999px、padding 10/14、加号 14px accent、文字 13px/650 ink、透明底、非实心蓝",
+      "ok": true,
+      "detail": "{\"h\":39,\"radius\":\"999px\",\"pad\":[\"10px\",\"14px\"],\"color\":\"rgb(29, 29, 31)\",\"bg\":\"rgba(0, 0, 0, 0)\"}"
+    },
+    {
+      "name": "竖分隔线 1px×20px --edge；三键图标圆按钮 39px 圆形",
+      "ok": true,
+      "detail": "[{\"id\":\"search-btn\",\"w\":39,\"h\":39,\"radius\":\"50%\",\"left\":1257.609375,\"right\":1296.609375},{\"id\":\"notes-btn\",\"w\":39,\"h\":39,\"radius\":\"50%\",\"left\":1300.609375,\"right\":1339.609375},{\"id\":\"focus-btn\",\"w\":39,\"h\":39,\"radius\":\"50%\",\"left\":1343.609375,\"right\":1382.609375}]"
+    },
+    {
+      "name": "「＋ 新建作品」hover：底色 --work-hover、文字 --emphasis；active 缩放到 .97",
+      "ok": true,
+      "detail": "{\"segHover\":{\"bg\":\"rgb(243, 243, 245)\",\"color\":\"rgb(59, 59, 64)\"},\"segActive\":\"matrix(0.97, 0, 0, 0.97, 0, 0)\"}"
+    },
+    {
+      "name": "键盘 Tab 到达「＋ 新建作品」时 focus-visible 显示现有 --ring（0 0 0 2px #62626B）",
+      "ok": true,
+      "detail": "{\"active\":\"new-work-seg\",\"shadow\":\"rgb(98, 98, 107) 0px 0px 0px 2px\",\"matches\":true}"
+    },
+    {
+      "name": "1280×800：纸页 824 / 正文 696、无横向溢出、胶囊不挤压左上作品切换",
+      "ok": true,
+      "detail": "{\"sheetW\":824,\"writerW\":696,\"doc\":0,\"vp\":0,\"toolsLeft\":943.203125,\"toolsRight\":1235.203125,\"workRight\":228.25}"
+    },
+    {
+      "name": "评审开关在 .white-app 之外、默认关闭（工具条 / 标注隐藏），含方案 A/B 切换按钮",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "评审文案（评审 / 现状 / 新方案 / 标注 / 方案）不混入应用 chrome",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "新建作品浮层：宽 324px、圆角 22px、内边距 16px、白底 --panel + 1px edge + --float、非模态（不跳页不遮罩）",
+      "ok": true,
+      "detail": "{\"w\":324,\"radius\":\"22px\",\"pad\":\"16px\",\"bg\":\"rgb(255, 255, 255)\"}"
+    },
+    {
+      "name": "浮层锚定在胶囊正下方右对齐（right ≈ 胶囊 right、top 在胶囊下方、不出视口、不遮 Aa）",
+      "ok": true,
+      "detail": "{\"left\":1066,\"right\":1390,\"toolsRight\":1389.609375,\"top\":89,\"bottom\":320.9375,\"toolsBottom\":78.5,\"anchorTop\":324}"
+    },
+    {
+      "name": "浮层内容：标题「新建作品」、作品名输入框（placeholder「给新作品起个名字」、自动聚焦）、主按钮「创建并开始写作」、次链「从文件导入…」",
+      "ok": true,
+      "detail": "{\"title\":\"新建作品\",\"label\":\"作品名\",\"submit\":\"创建并开始写作\",\"imp\":\"从文件导入…\"}"
+    },
+    {
+      "name": "Esc 关闭新建作品浮层并把焦点还给「＋ 新建作品」",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"expanded\":\"false\",\"focus\":\"new-work-seg\"}"
+    },
+    {
+      "name": "键盘 Enter 在「＋ 新建作品」上可打开浮层并聚焦输入框",
+      "ok": true,
+      "detail": "{\"open\":true,\"focus\":\"nw-input\"}"
+    },
+    {
+      "name": "关闭小按钮关闭浮层并归还焦点到「＋ 新建作品」",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"focus\":\"new-work-seg\"}"
+    },
+    {
+      "name": "空作品名校验：输入框下方内联错误「请填写作品名。」（role=alert、aria-invalid），不弹 alert、不关浮层",
+      "ok": true,
+      "detail": "{\"hidden\":false,\"text\":\"请填写作品名。\",\"role\":\"alert\",\"invalid\":\"true\",\"fieldErr\":true,\"open\":true,\"count\":2}"
+    },
+    {
+      "name": "重新输入时内联错误自动清除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "重名校验：内联错误「已有同名作品，请换一个名字。」且不创建",
+      "ok": true,
+      "detail": "{\"hidden\":false,\"text\":\"已有同名作品，请换一个名字。\",\"count\":2,\"open\":true}"
+    },
+    {
+      "name": "提交创建：新作品加入并切换为当前、第 1 章「未命名章节」、关闭浮层、聚焦正文（自绘光标常亮）",
+      "ok": true,
+      "detail": "{\"count\":3,\"activeTitle\":\"雪夜行舟\",\"workName\":\"雪夜行舟\",\"chapters\":1,\"chTitle\":\"未命名章节\",\"chapterLabel\":\"第 1 章\",\"byline\":\"0 字\",\"segments\":1,\"popHidden\":true,\"expanded\":\"false\",\"focusEditor\":true,\"caretHidden\":false,\"solid\":true,\"caretH\":21.59375,\"toastHidden\":false,\"toastText\":\"已新建作品《雪夜行舟》\",\"toastActionHidden\":true,\"mw\":696,\"sheetW\":824}"
+    },
+    {
+      "name": "新作品应用默认排版（38 字 / 696px / 纸页 824px）；toast 显示「已新建作品《雪夜行舟》」且无撤销按钮",
+      "ok": true,
+      "detail": "{\"mw\":696,\"sheet\":824,\"toast\":\"已新建作品《雪夜行舟》\"}"
+    },
+    {
+      "name": "重开作品面板：新建的《雪夜行舟》仍在列表中且为当前作品",
+      "ok": true,
+      "detail": "{\"open\":true,\"titles\":[\"最后一班电梯\",\"雾中站台\",\"雪夜行舟\"],\"active\":[\"雪夜行舟\"],\"count\":3}"
+    },
+    {
+      "name": "重开新建作品浮层再输入同名：仍判定重名（作品保留）",
+      "ok": true,
+      "detail": "{\"text\":\"已有同名作品，请换一个名字。\",\"hidden\":false,\"count\":3}"
+    },
+    {
+      "name": "作品面板切换回《最后一班电梯》：作品名 / 6 章 / 正文内容恢复并聚焦正文",
+      "ok": true,
+      "detail": "{\"name\":\"最后一班电梯\",\"segments\":6,\"contentLen\":190,\"focusEditor\":true}"
+    },
+    {
+      "name": "再次切回《雪夜行舟》：1 章「未命名章节」仍在",
+      "ok": true,
+      "detail": "{\"name\":\"雪夜行舟\",\"segments\":1,\"title\":\"未命名章节\"}"
+    },
+    {
+      "name": "点击浮层外空白画布关闭新建作品浮层并把焦点还给「＋ 新建作品」",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"focus\":\"new-work-seg\"}"
+    },
+    {
+      "name": "「从文件导入…」关闭新建浮层、打开作品面板并定位导入区（导入区聚焦并高亮）",
+      "ok": true,
+      "detail": "{\"popHidden\":true,\"worksOpen\":true,\"focusDrop\":true,\"boxFocus\":true,\"boxShadow\":\"rgb(98, 98, 107) 0px 0px 0px 2px\",\"panelTop\":92,\"workBottom\":82}"
+    },
+    {
+      "name": "输入法组合期 ⌘⌥N 不打开新建作品浮层",
+      "ok": true,
+      "detail": "{\"open\":false,\"composing\":true}"
+    },
+    {
+      "name": "⌘⌥N 打开新建作品浮层并聚焦输入框",
+      "ok": true,
+      "detail": "{\"open\":true,\"focus\":\"nw-input\",\"expanded\":\"true\"}"
+    },
+    {
+      "name": "方案 B：左上作品切换右侧出现独立「＋ 新建作品」玻璃胶囊（高 52、圆角 26、白底 + 1px edge + --float、加号 accent）",
+      "ok": true,
+      "detail": "{\"h\":52,\"radius\":\"26px\",\"left\":243.84375,\"workRight\":233.84375,\"disp\":\"flex\",\"shadow\":\"color(srgb 0.0862745 0.0862745 0.0862745 / 0.09) 0px 3px 13px 0px, color(srgb 0.0862745 0.0862745 0.0862745 / 0.06) 0px 1px 3px 0px\"}"
+    },
+    {
+      "name": "方案 B：右上胶囊回到原三键（仅搜索 / 批注 / 专注），新建主段与分隔线隐藏",
+      "ok": true,
+      "detail": "{\"toolsW\":139,\"topBtns\":[{\"id\":\"search-btn\",\"disp\":\"grid\"},{\"id\":\"notes-btn\",\"disp\":\"grid\"},{\"id\":\"focus-btn\",\"disp\":\"grid\"}]}"
+    },
+    {
+      "name": "方案 B 点击胶囊打开同一新建作品浮层：锚定在独立胶囊下方左对齐、输入框聚焦",
+      "ok": true,
+      "detail": "{\"open\":true,\"left\":244,\"top\":89,\"w\":324,\"pillLeft\":243.84375,\"pillBottom\":78.5,\"focus\":\"nw-input\",\"expanded\":\"true\"}"
+    },
+    {
+      "name": "方案 B 同样可新建作品：切换为《潮汐笔记》、toast 出现、聚焦正文",
+      "ok": true,
+      "detail": "{\"name\":\"潮汐笔记\",\"count\":3,\"toast\":\"已新建作品《潮汐笔记》\",\"hidden\":true,\"focusEditor\":true}"
+    },
+    {
+      "name": "方案 B 浮层 Esc 关闭后焦点回到独立胶囊",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"focus\":\"new-work-pill-b\"}"
+    },
+    {
+      "name": "切回方案 A：右上主段恢复、左上独立胶囊隐藏",
+      "ok": true,
+      "detail": "{\"scheme\":\"a\",\"segDisp\":\"flex\",\"pillDisp\":\"none\",\"pressedA\":\"true\"}"
+    },
+    {
+      "name": "现状对照（HEAD）：右上回到旧三键胶囊（43px 图标）、无新建段 / 无方案 B 胶囊、无纸页、无 Aa、裸＋",
+      "ok": true,
+      "detail": "{\"compare\":\"current\",\"toolsH\":55,\"toolW\":43,\"segDisp\":\"none\",\"pillDisp\":\"none\",\"sheetShadow\":\"none\",\"sheetPad\":\"0px\",\"anchorDisp\":\"none\",\"caretHidden\":true,\"caretColor\":\"rgb(0, 102, 204)\",\"legacyDisp\":\"grid\"}"
+    },
+    {
+      "name": "现状对照：更多菜单 9 项，含「新建作品…」与「排版…」",
+      "ok": true,
+      "detail": "[\"导出 Markdown…\",\"导入作品…\",\"新建作品…\",\"版本历史\",\"码字会话\",\"人物\",\"故事线\",\"排版…\",\"设置…\"]"
+    },
+    {
+      "name": "切回新方案：方案 A 胶囊 / 纸页 / Aa 恢复",
+      "ok": true,
+      "detail": "{\"compare\":\"new\",\"segDisp\":\"flex\",\"anchorDisp\":\"grid\",\"shadow\":\"color(srgb 0.827451 0.827451 0.847059 / 0.55) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.03) 0px 1px 2px 0px, rgba(0, 0, 0, 0.043) 0px 14px 36px 0px\"}"
+    },
+    {
+      "name": "更多菜单 7 项且顺序：导出 Markdown… / 导入作品… / 版本历史 / 码字会话 / 人物 / 故事线 / 设置…",
+      "ok": true,
+      "detail": "[\"导出 Markdown…\",\"导入作品…\",\"版本历史\",\"码字会话\",\"人物\",\"故事线\",\"设置…\"]"
+    },
+    {
+      "name": "更多菜单无「排版」「新建作品」字样 / 无 menu-typography、menu-new-work；分组 作品 / 工作台 / 设置；焦点在首项",
+      "ok": true,
+      "detail": "[\"作品\",\"工作台\",\"设置\"]"
+    },
+    {
+      "name": "Esc 关闭更多菜单并把焦点还给更多按钮",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"expanded\":\"false\",\"focus\":\"more-btn\"}"
+    },
+    {
+      "name": "更多 → 导入作品…：打开作品面板并聚焦导入区",
+      "ok": true,
+      "detail": "{\"open\":true,\"focusDrop\":true,\"menuHidden\":true,\"workExpanded\":\"true\"}"
+    },
+    {
+      "name": "作品面板：打开于左上作品切换下方（360px、圆角 22px、白底），作品列表含 2 部并标出当前",
+      "ok": true,
+      "detail": "{\"titles\":[\"最后一班电梯\",\"雾中站台\"],\"left\":50,\"top\":92}"
+    },
+    {
+      "name": "作品面板保留新建 / 导入（txt/md/doc/docx + 示例稿件）能力",
+      "ok": true,
+      "detail": "{\"new\":\"新建作品\",\"imp\":\"导入作品拖入或点击选择 txt / md / doc / docx，单个文件最大 20 MB\"}"
+    },
+    {
+      "name": "作品行内「…」菜单：导出 Markdown…",
+      "ok": true,
+      "detail": "{\"open\":true,\"text\":\"导出 Markdown…\",\"itemCount\":1}"
+    },
+    {
+      "name": "行内导出触发提示（《雾中站台》.md）并收起行内菜单",
+      "ok": true,
+      "detail": "{\"noticeHidden\":false,\"notice\":\"设计稿示意：已导出《雾中站台》.md\",\"rowMenuGone\":true}"
+    },
+    {
+      "name": "切换作品 →《雾中站台》：3 章、应用该作品自己的排版（42 字 / 17px / 1.84→2.05 舒展 / 宋体）",
+      "ok": true,
+      "detail": "{\"typo\":{\"charsPerLine\":42,\"fontSize\":17,\"lineHeightKey\":\"relaxed\",\"fontKey\":\"songti\"},\"mw\":727,\"sheetW\":855,\"fs\":\"17px\"}"
+    },
+    {
+      "name": "切回《最后一班电梯》：恢复其自己的默认排版（38 / 18 / 1.84 / 系统）与 6 章",
+      "ok": true,
+      "detail": "{\"name\":\"最后一班电梯\",\"segments\":6,\"typo\":{\"charsPerLine\":38,\"fontSize\":18,\"lineHeightKey\":\"body\",\"fontKey\":\"system\"},\"sheetW\":824}"
+    },
+    {
+      "name": "作品面板「新建作品」→ 展开行内表单并聚焦输入框",
+      "ok": true,
+      "detail": "{\"inputExists\":true,\"focused\":true,\"placeholder\":\"输入作品名，例如：雨夜归舟\"}"
+    },
+    {
+      "name": "作品面板行内新建：空名校验（请填写作品名。）",
+      "ok": true,
+      "detail": "{\"err\":\"请填写作品名。\",\"rows\":2}"
+    },
+    {
+      "name": "作品面板行内新建：重名校验（已有同名作品，请换一个名字。）",
+      "ok": true,
+      "detail": "{\"err\":\"已有同名作品，请换一个名字。\",\"rows\":2}"
+    },
+    {
+      "name": "作品面板行内新建成功：《临时作品》加入列表并提示（不自动切换当前作品）",
+      "ok": true,
+      "detail": "{\"rows\":[\"最后一班电梯\",\"雾中站台\",\"临时作品\"],\"notice\":\"已新建《临时作品》，点击作品行即可开始写作。\",\"formGone\":true,\"stillActive\":\"最后一班电梯\"}"
+    },
+    {
+      "name": "导入示例稿件：先进入解析态（spinner + 正在解析《雨夜归舟.md》）",
+      "ok": true,
+      "detail": "正在解析《雨夜归舟.md》正在读取示例稿件并整理章节…"
+    },
+    {
+      "name": "导入成功态：已导入《雨夜归舟》（3 章）、加入作品列表、提供「打开作品 / 继续导入」",
+      "ok": true,
+      "detail": "{\"rows\":[\"最后一班电梯\",\"雾中站台\",\"临时作品\",\"雨夜归舟\"],\"open\":\"打开作品\"}"
+    },
+    {
+      "name": "「打开作品」切换到《雨夜归舟》（3 章）并聚焦正文",
+      "ok": true,
+      "detail": "{\"panelHidden\":true,\"name\":\"雨夜归舟\",\"segments\":3,\"focusEditor\":true}"
+    },
+    {
+      "name": "Aa 浮钮沿用第三轮：36px 圆形白底 --glass + --edge + --float、骑纸页右缘、约 38vh",
+      "ok": true,
+      "detail": "{\"centerX\":1132,\"sheetRight\":1132,\"top\":324}"
+    },
+    {
+      "name": "Aa 浮层：宽 320px、圆角 22px、内边距 16px、白底 --panel + 1px edge + --float、无「完成」按钮",
+      "ok": true,
+      "detail": "{\"w\":320,\"radius\":\"22px\",\"pad\":\"16px\"}"
+    },
+    {
+      "name": "1440 桌面：浮层落在 Aa 下方、纸页右侧留白，不遮正文列且不遮 Aa；Aa 打开态 --ring + --emphasis",
+      "ok": true,
+      "detail": "{\"side\":\"below\",\"left\":1108,\"writerRight\":1068,\"top\":370,\"bottom\":866,\"anchorShadow\":\"rgb(98, 98, 107) 0px 0px 0px 2px\"}"
+    },
+    {
+      "name": "浮层四组控件与底部：每行字数 / 字号 / 行距 / 字体 + 恢复默认 + 随作品保存；初始焦点在首个控件（字数 −）",
+      "ok": true,
+      "detail": "[\"每行字数\",\"字号\",\"行距\",\"字体\"]"
+    },
+    {
+      "name": "每行字数滑块：原生 range（30–80、步进 1、默认 38）+ aria-label/valuenow/valuetext",
+      "ok": true,
+      "detail": "{\"min\":\"30\",\"max\":\"80\",\"value\":\"38\",\"aria\":\"38 字\"}"
+    },
+    {
+      "name": "滑块视觉：轨道 4px 圆角（--accent 已选 / --edge 未选）、拇指 16px 白圆 + 1px --edge + 小投影（hover/active/focus 放大并带 --ring）、数值 13px/650 tabular-nums --ink",
+      "ok": true,
+      "detail": "{\"thumbOk\":true,\"thumbStatesOk\":true,\"thumbRule\":\".white-app .type-range::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: 4px; border-radius: 50%; background:\",\"rail\":\"4px\",\"fill\":\"rgb(0, 102, 204)\",\"val\":\"38 字\"}"
+    },
+    {
+      "name": "两侧 − / ＋ 精确微调：32px 圆按钮、--hover 底",
+      "ok": true,
+      "detail": "{\"w\":32,\"bg\":\"rgb(238, 238, 240)\"}"
+    },
+    {
+      "name": "拖动手柄：每行字数实时改变（≈60 字）、数值 / aria 同步、--manuscript-width / 纸页 / 正文列 / Aa 位置同步联动",
+      "ok": true,
+      "detail": "{\"chars\":60,\"mw\":1099,\"sheetW\":1227,\"anchorCenter\":1333.5,\"sheetRight\":1333.5}"
+    },
+    {
+      "name": "恢复默认：拖到约 60 字后回到 38 字 / 18px / 1.84 / 系统、纸页 824px，浮层保持打开",
+      "ok": true,
+      "detail": "{\"typo\":{\"charsPerLine\":38,\"fontSize\":18,\"lineHeightKey\":\"body\",\"fontKey\":\"system\"},\"mw\":696,\"sheetW\":824,\"open\":true}"
+    },
+    {
+      "name": "滑块键盘：End → 80 字（＋禁用）、Home → 30 字（−禁用、无横向溢出）、→/← 步进 1，aria 与数值同步",
+      "ok": true,
+      "detail": "{\"keyEnd\":{\"chars\":80,\"text\":\"80 字\",\"aria\":\"80 字\",\"plusDisabled\":true},\"keyHome\":{\"chars\":30,\"text\":\"30 字\",\"aria\":\"30 字\",\"minusDisabled\":true,\"plusDisabled\":false,\"docOverflow\":0},\"keyRight\":{\"chars\":32,\"text\":\"32 字\"},\"keyLeft\":{\"chars\":31,\"text\":\"31 字\"}}"
+    },
+    {
+      "name": "每行字数 ＋：38→39 字、列宽 714、纸页 842、正文列 714 实时联动",
+      "ok": true,
+      "detail": "{\"chars\":39,\"val\":\"39 字\",\"mw\":714,\"sheetW\":842,\"writerW\":714}"
+    },
+    {
+      "name": "每行字数 −：39→38 字、列宽回到 696",
+      "ok": true,
+      "detail": "{\"chars\":38,\"val\":\"38 字\",\"mw\":696}"
+    },
+    {
+      "name": "字号滑块：15–20、步进 1、默认 18；右侧「18 px」13px/650 --ink；两端 15 / 20",
+      "ok": true,
+      "detail": "{\"min\":\"15\",\"max\":\"20\",\"step\":\"1\",\"value\":\"18\",\"ariaNow\":\"18\",\"ariaText\":\"18 像素\",\"text\":\"18 px\",\"size\":\"13px\",\"weight\":\"650\",\"color\":\"rgb(29, 29, 31)\",\"ticks\":[\"15\",\"20\"]}"
+    },
+    {
+      "name": "拖动字号滑块：字号变为 20px、正文 computed 20px、数值「20 px」、列宽联动、自绘光标 24px 高并按 20px 行盒居中",
+      "ok": true,
+      "detail": "{\"fs\":20,\"value\":\"20 px\",\"computedFs\":\"20px\",\"mw\":773,\"writerW\":773,\"caretH\":24,\"caretTop\":6.390625,\"expectedTop\":6.399999999999999,\"ariaNow\":\"20\",\"ariaText\":\"20 像素\",\"typoFs\":20}"
+    },
+    {
+      "name": "字号键盘 Home → 15px（− 禁用）、自绘光标 18px 高居中",
+      "ok": true,
+      "detail": "{\"fs\":15,\"value\":\"15 px\",\"minusDisabled\":true,\"caretHidden\":false,\"caretH\":18,\"caretTop\":4.796875,\"expected\":4.800000000000001}"
+    },
+    {
+      "name": "行距横向滚动选择器：3 档胶囊卡（88×46、圆角 14、名称 12px/650 + 数值 11px）、scroll-snap x mandatory、隐藏滚动条",
+      "ok": true,
+      "detail": "{\"snap\":\"x mandatory\",\"items\":3}"
+    },
+    {
+      "name": "行距选中态（正文）：--tint 底 + accent 混合描边 + --accent 名称；未选白底 + 1px --edge；roving tabindex",
+      "ok": true,
+      "detail": "{\"sel\":{\"w\":88,\"h\":46,\"radius\":\"14px\",\"bg\":\"rgb(237, 237, 240)\",\"color\":\"rgb(0, 102, 204)\",\"border\":\"color(srgb 0.455098 0.635098 0.825882)\",\"snap\":\"start\",\"checked\":\"true\",\"tabindex\":0,\"name\":\"正文\",\"note\":\"1.84\",\"nameSize\":\"12px\",\"noteSize\":\"11px\"},\"unsel\":{\"w\":88,\"h\":46,\"radius\":\"14px\",\"bg\":\"rgb(255, 255, 255)\",\"color\":\"rgb(59, 59, 64)\",\"border\":\"rgb(211, 211, 216)\",\"snap\":\"start\",\"checked\":\"false\",\"tabindex\":-1,\"name\":\"紧凑\",\"note\":\"1.60\",\"nameSize\":\"12px\",\"noteSize\":\"11px\"}}"
+    },
+    {
+      "name": "点击行距「舒展」：2.05（18px×2.05=36.9px）、选中态与 roving tabindex 切换、浮层保持打开",
+      "ok": true,
+      "detail": "{\"key\":\"relaxed\",\"lh\":36.9,\"cssVar\":\"2.05\",\"checked\":\"true\",\"bodyChecked\":\"false\",\"open\":true,\"tab\":0}"
+    },
+    {
+      "name": "行距选择器键盘：←/→ 切换、Home 紧凑（28.8px）、End 舒展（36.9px），焦点跟随并实时生效",
+      "ok": true,
+      "detail": "{\"left\":{\"key\":\"body\",\"lh\":33.12,\"focus\":\"body\",\"checked\":\"true\"},\"home\":{\"key\":\"compact\",\"lh\":28.8,\"focus\":\"compact\"},\"end\":{\"key\":\"relaxed\",\"lh\":36.9,\"focus\":\"relaxed\"}}"
+    },
+    {
+      "name": "字体横向滚动选择器：4 档字体卡（72×62、圆角 14、上方 22px「墨」用各自字体、下方 11px 名称），可在 320px 内横向滑动",
+      "ok": true,
+      "detail": "{\"scrollW\":316,\"clientW\":290,\"fonts\":[\"-apple-system, \\\"system-ui\\\", \\\"PingFang SC\\\", \\\"Microsoft YaHei\\\", sans-serif\",\"\\\"Songti SC\\\", STSong, SimSun, \\\"Noto Serif CJK SC\\\", serif\",\"\\\"PingFang SC\\\", \\\"Microsoft YaHei\\\", \\\"Noto Sans CJK SC\\\", sans-serif\",\"\\\"Kaiti SC\\\", STKaiti, KaiTi, KaiTi_GB2312, serif\"]}"
+    },
+    {
+      "name": "字体选择器滚轮横向滚动（垂直滚轮转为横向滚动）",
+      "ok": true,
+      "detail": "{\"scrollLeft\":26,\"max\":26}"
+    },
+    {
+      "name": "点击字体「宋体」：正文立即改用宋体栈、选中态 --tint 底 + --accent 字、浮层保持打开",
+      "ok": true,
+      "detail": "{\"key\":\"songti\",\"family\":\"\\\"Songti SC\\\", STSong, SimSun, \\\"Noto Serif CJK SC\\\", serif\",\"checked\":\"true\",\"bg\":\"rgb(237, 237, 240)\",\"color\":\"rgb(0, 102, 204)\",\"open\":true,\"tab\":0}"
+    },
+    {
+      "name": "字体选择器键盘：→ 切到黑体、End 切到楷体，焦点跟随并实时生效、容器滚到可见",
+      "ok": true,
+      "detail": "{\"right\":{\"key\":\"heiti\",\"family\":\"\\\"PingFang SC\\\", \\\"Microsoft YaHei\\\", \\\"Noto Sans CJK SC\\\", sans-serif\",\"focus\":\"heiti\",\"checked\":\"true\"},\"end\":{\"key\":\"kaiti\",\"family\":\"\\\"Kaiti SC\\\", STKaiti, KaiTi, KaiTi_GB2312, serif\",\"focus\":\"kaiti\",\"scrollLeft\":26,\"scrollMax\":26}}"
+    },
+    {
+      "name": "浮层 Tab 顺序：字数滑块 / ＋ → 字号 −/滑块/＋ → 行距选中项 → 字体选中项 → 恢复默认（选择器单一 Tab 停靠点）",
+      "ok": true,
+      "detail": "chars-range → chars-plus → size-minus → size-range → size-plus → body → system → type-reset"
+    },
+    {
+      "name": "Shift+Tab 从首个控件（字数 −）回到关闭按钮",
+      "ok": true,
+      "detail": "type-close"
+    },
+    {
+      "name": "Esc 关闭排版浮层，焦点回到 Aa",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"expanded\":\"false\",\"focus\":\"type-anchor\"}"
+    },
+    {
+      "name": "⌘⇧P 开关排版浮层；打开聚焦字数 −，关闭焦点回到 Aa",
+      "ok": true,
+      "detail": "{\"pOpen\":{\"open\":true,\"expanded\":\"true\",\"focus\":\"chars-minus\"},\"pClosed\":{\"hidden\":true,\"expanded\":\"false\",\"focus\":\"type-anchor\"}}"
+    },
+    {
+      "name": "点击浮层外空白画布关闭并把焦点还给 Aa",
+      "ok": true,
+      "detail": "{\"hidden\":true,\"focus\":\"type-anchor\"}"
+    },
+    {
+      "name": "排版浮层与搜索浮层互斥：开排版收起搜索、开搜索收起排版",
+      "ok": true,
+      "detail": "{\"mutual1\":{\"searchHidden\":true,\"popoverOpen\":true,\"searchExpanded\":\"false\"},\"mutual2\":{\"searchOpen\":true,\"popoverHidden\":true,\"anchorExpanded\":\"false\"}}"
+    },
+    {
+      "name": "排版浮层与新建作品浮层 / 作品面板互斥",
+      "ok": true,
+      "detail": "{\"mutualNw\":{\"typeHidden\":true,\"nwOpen\":true},\"mutualWorks\":{\"typeHidden\":true,\"worksOpen\":true,\"anchorExpanded\":\"false\"}}"
+    },
+    {
+      "name": "搜索 / 批注 / 新建作品互斥：开批注收起搜索，开新建作品收起批注并聚焦输入框",
+      "ok": true,
+      "detail": "{\"searchNotes\":{\"searchHidden\":true,\"notesOpen\":true,\"searchExpanded\":\"false\",\"notesExpanded\":\"true\"},\"notesToNw\":{\"notesHidden\":true,\"notesExpanded\":\"false\",\"nwOpen\":true,\"inputFocus\":\"nw-input\"}}"
+    },
+    {
+      "name": "＋ 新章胶囊与分隔线沿用第 3 轮：30px/999px/8·10/12px·650/透明底/--muted，分隔线 1×16 --edge、间距 8px；底栏 52px 高 / 圆角 26px",
+      "ok": true,
+      "detail": "{\"text\":\"新章\",\"aria\":\"新建下一章\",\"title\":\"新建下一章（接在第 6 章之后）· ⌘⇧N\",\"h\":30,\"radius\":\"999px\",\"padL\":\"8px\",\"padR\":\"10px\",\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(86, 86, 92)\",\"size\":\"12px\",\"weight\":\"650\",\"sepW\":1,\"sepH\":16,\"sepBg\":\"rgb(211, 211, 216)\",\"sepBefore\":8,\"sepAfter\":8,\"deckH\":52,\"deckRadius\":\"26px\"}"
+    },
+    {
+      "name": "点击「＋ 新章」：7 章、新章当前蓝胶囊、自动进入标题编辑态全选「新章节」、toast「已新建章节 / 撤销」",
+      "ok": true,
+      "detail": "{\"count\":7,\"activeIndex\":6,\"editing\":true,\"inputHidden\":false,\"focused\":true,\"value\":\"新章节\",\"sel\":[0,3],\"placeholder\":\"新章节\",\"label\":\"第 7 章\",\"byline\":\"0 字\",\"curBg\":\"rgb(0, 102, 204)\",\"toast\":\"已新建章节\",\"action\":\"撤销\",\"actionHidden\":false}"
+    },
+    {
+      "name": "标题编辑 Esc：保留「未命名章节」并回到正文",
+      "ok": true,
+      "detail": "{\"editing\":false,\"heading\":\"未命名章节\",\"inputHidden\":true,\"focusEditor\":true}"
+    },
+    {
+      "name": "撤销新建章节：回到 6 章 / 第 1 章并提示已撤销",
+      "ok": true,
+      "detail": "{\"count\":6,\"activeId\":1,\"notice\":\"已撤销新建章节。\",\"toastHidden\":true}"
+    },
+    {
+      "name": "⌘⇧N：组合期不响应、结束后新建下一章并进入标题编辑态",
+      "ok": true,
+      "detail": "{\"duringComp\":{\"count\":6,\"composing\":true},\"shortcut\":{\"count\":7,\"activeIndex\":6,\"editing\":true,\"focused\":true,\"value\":\"新章节\"}}"
+    },
+    {
+      "name": "新章写入正文后撤销被拒并提示",
+      "ok": true,
+      "detail": "{\"count\":7,\"notice\":\"新章已有内容，无法撤销新建章节。\",\"noticeHidden\":false,\"toastHidden\":true}"
+    },
+    {
+      "name": "自绘光标 18px：2px × 21.6px、圆角 1px、#0066CC、行盒内居中 5.76px、x 对齐前缀宽度、原生 caret 透明",
+      "ok": true,
+      "detail": "{\"w\":2,\"h\":21.59375,\"top\":5.75,\"leftRel\":366.125,\"prefixW\":366.125,\"lh\":33.12}"
+    },
+    {
+      "name": "输入后 600ms 内常亮（is-solid / animation none / opacity 1），之后转入 caret-blink 1.06s 周期闪烁",
+      "ok": true,
+      "detail": "{\"solidNow\":{\"solid\":true,\"anim\":\"none\",\"opacity\":\"1\"},\"after600\":{\"solid\":false,\"anim\":\"caret-blink\",\"dur\":\"1.06s\"}}"
+    },
+    {
+      "name": "自绘光标：选区非折叠隐藏、折叠恢复、失焦隐藏",
+      "ok": true,
+      "detail": "{\"selHidden\":true,\"selBack\":false,\"blurHidden\":true}"
+    },
+    {
+      "name": "底栏自动淡出与唤回：输入后 data-collapsed=true / 更多 is-quiet，停笔约 0.9s 后自动恢复",
+      "ok": true,
+      "detail": "{\"collapsed\":{\"deck\":\"true\",\"quiet\":true},\"restored\":{\"deck\":\"false\",\"quiet\":false}}"
+    },
+    {
+      "name": "按住圆点预览：按住超过 180ms 弹出章末预览并可拖动，松手不跳章、预览收起",
+      "ok": true,
+      "detail": "{\"holdPeek\":{\"hidden\":false,\"title\":\"雨停之前\",\"probe\":true,\"activeId\":1},\"afterHold\":{\"hidden\":true,\"activeId\":1}}"
+    },
+    {
+      "name": "按住/悬停圆点预览：悬停非当前圆点显示章节预览（标题 / 字数 / 正文摘要 + 探测点），移出后隐藏",
+      "ok": true,
+      "detail": "{\"hidden\":false,\"title\":\"雨停之前\",\"kind\":\"第 2 章 · 预览\",\"textLen\":46,\"probeHidden\":false}"
+    },
+    {
+      "name": "点击圆点跳章：切到第 2 章《雨停之前》并聚焦正文",
+      "ok": true,
+      "detail": "{\"activeId\":2,\"heading\":\"雨停之前\",\"label\":\"第 2 章\",\"focusEditor\":true}"
+    },
+    {
+      "name": "专注态隐藏新建作品段 / 搜索 / 批注 / 作品入口 / Aa / 底栏 / 更多，“专注”键保留；纸页描边投影隐藏",
+      "ok": true,
+      "detail": "{\"cls\":true,\"lead\":\"none\",\"seg\":\"none\",\"sep\":\"none\",\"anchor\":\"none\",\"deck\":\"none\",\"more\":\"none\",\"search\":\"none\",\"notes\":\"none\",\"focusBtn\":\"grid\",\"sheetShadow\":\"none\",\"pressed\":\"true\"}"
+    },
+    {
+      "name": "Esc 退出专注：纸页描边/投影、作品切换、新建作品段、Aa、底栏恢复",
+      "ok": true,
+      "detail": "{\"shadowInset\":true,\"lead\":\"flex\",\"seg\":\"flex\"}"
+    },
+    {
+      "name": "prefers-reduced-motion: reduce：新建作品浮层 / 排版浮层与选择器无动画过渡，自绘光标不闪烁、常亮",
+      "ok": true,
+      "detail": "{\"rmNw\":{\"open\":true,\"anim\":\"none\",\"dur\":\"0s\"},\"rmType\":{\"open\":true,\"anim\":\"none\",\"dur\":\"0s\",\"pickDur\":\"0s\"},\"rmCaret\":{\"hidden\":false,\"solid\":false,\"anim\":\"none\",\"opacity\":\"1\"}}"
+    },
+    {
+      "name": "900×640：纸页 752 = 696 + 56、正文 696、内边距 36/28/92、圆角 22px、无横向溢出",
+      "ok": true,
+      "detail": "{\"sheetW\":752,\"writerW\":696,\"pad\":[\"36px\",\"28px\",\"92px\"],\"radius\":\"22px\"}"
+    },
+    {
+      "name": "900×640：主操作胶囊（约 292px）不挤压左上作品切换、不出视口；标题不被压；＋新章胶囊不换行；Aa 贴右缘 10px",
+      "ok": true,
+      "detail": "{\"capsuleW\":292,\"gap\":361.546875,\"sheetTop\":96,\"toolsBottom\":72.5,\"anchorRight\":10}"
+    },
+    {
+      "name": "900×640 排版浮层：宽 320、翻转到 Aa 左侧（不遮 Aa）、不超出视口，字体选择器仍可横向滚动",
+      "ok": true,
+      "detail": "{\"left\":526,\"right\":846,\"top\":120,\"bottom\":616,\"w\":320,\"side\":\"left\",\"vw\":900,\"vh\":640,\"anchorLeft\":854,\"scrollable\":true}"
+    },
+    {
+      "name": "900×640 新建作品浮层：宽 324、右对齐胶囊、不超出视口",
+      "ok": true,
+      "detail": "{\"left\":545,\"right\":869,\"top\":83,\"bottom\":314.9375,\"w\":324,\"vw\":900,\"vh\":640,\"toolsRight\":868.5,\"toolsBottom\":72.5}"
+    },
+    {
+      "name": "420×640 极窄窗：新建作品段收为 39px 图标（aria-label 新建作品）、＋新章收为 30px 图标，不溢出",
+      "ok": true,
+      "detail": "{\"segW\":39,\"segH\":39,\"labelDisplay\":\"none\",\"aria\":\"新建作品\",\"pillW\":30,\"pillH\":30,\"plabelDisplay\":\"none\",\"pillAria\":\"新建下一章\",\"toolsLeft\":220,\"toolsRight\":402,\"workRight\":195.453125,\"docOverflow\":0}"
+    },
+    {
+      "name": "评审开关：打开后显示 4 个编号标注（1–4）且标注点与卡片均在视口内，文案对应主操作胶囊 / Aa 排版浮层 / 底栏",
+      "ok": true,
+      "detail": "{\"nums\":[\"1\",\"2\",\"3\",\"4\"],\"cardsOnScreen\":[true,true,true,true]}"
+    },
+    {
+      "name": "页面运行时异常 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "控制台错误 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "外部网络请求 0（file:// 离线单文件）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "无外部静态依赖（script/link/img/iframe 均为 0）且无资源加载",
+      "ok": true,
+      "detail": "{\"staticExternal\":0,\"perfResources\":[]}"
+    }
+  ]
+}
