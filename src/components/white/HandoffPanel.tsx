@@ -88,7 +88,7 @@ export function HandoffPanel({
         <button className="primary pill-action" onClick={onContinue} disabled={busy}>
           {busy ? "正在续写…" : "按已确认前情续写"}
         </button>
-        {!hasModel && <span>需先在完整工作台配置模型与 API Key。</span>}
+        {!hasModel && <span>需先在设置中配置模型与 API Key。</span>}
       </footer>
     </aside>
   );

@@ -44,15 +44,6 @@ export async function requestChatCompletion(
   });
 }
 
-export async function testModelConnection(
-  config: Pick<ModelConfig, "baseUrl" | "apiKey">,
-) {
-  const response = await fetch(`${config.baseUrl.replace(/\/$/, "")}/models`, {
-    headers: { Authorization: `Bearer ${config.apiKey}` },
-  });
-  if (!response.ok) throw new Error(`服务返回 ${response.status}`);
-}
-
 export type AgentContext = {
   project?: NovelProject;
   chapters: SavedChapter[];

@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,10 +12,18 @@ import {
 } from "react";
 import { initialDraft } from "./data/demo";
 import { ChangePanel } from "./components/white/ChangePanel";
+import { CharactersDrawer } from "./components/white/CharactersDrawer";
+import { ExportModal } from "./components/white/ExportModal";
 import { HandoffPanel, type HandoffEntry } from "./components/white/HandoffPanel";
+import { MoreMenu, type MoreAction } from "./components/white/MoreMenu";
+import { SessionsModal } from "./components/white/SessionsModal";
+import { SettingsModal } from "./components/white/SettingsModal";
+import { StorylinesDrawer } from "./components/white/StorylinesDrawer";
+import { VersionsModal, type VersionUndo } from "./components/white/VersionsModal";
 import { WhiteIcon } from "./components/white/WhiteIcons";
+import { WorksPanel } from "./components/white/WorksPanel";
 import { generateNovelContinuation } from "./services/model";
-import { availableSkills } from "./services/skills";
+import { getModelConfigWithKey, migrateModelSecrets } from "./services/modelConfig";
 import {
   analyzeSaveReport,
   confirmedStoryFacts,
@@ -30,19 +36,13 @@ import {
 import {
   initializePersistentStorage,
   readActiveProjectId,
-  readChapterHistory,
-  readCreativeCharter,
-  readLibrary,
-  readModelConfig,
   readProjects,
   readSavedChapters,
-  readSkills,
   readStoryAnalysis,
   readWhiteDrafts,
   readWhiteNotes,
   readWritingPosition,
   saveActiveProjectId,
-  saveChapterVersion,
   saveProjects,
   saveSavedChapter,
   saveSavedChapters,
@@ -52,13 +52,43 @@ import {
   type WhiteNote,
 } from "./services/storage";
 import { ensureWhiteWorkspace } from "./services/whiteWorkspace";
+import { createBlankProject, createImportedProject } from "./services/createWork";
+import type { ParsedImport } from "./services/importWorks";
+import {
+  ensureActiveSession,
+  persistActiveSession,
+  type WorkActiveSession,
+} from "./services/sessions";
+import {
+  clearCharacterConflicts,
+  clearStorylineConflicts,
+  ensureWorkbenchSeeds,
+  readCharacterConflicts,
+  readCharacters,
+  readStorylineConflicts,
+  readStorylines,
+  readWritingSettings,
+  saveCharacters,
+  saveStorylines,
+  saveWritingSettings,
+  defaultWritingSettings,
+} from "./services/workbenchData";
+import {
+  recordManualSnapshot,
+  removeVersionById,
+} from "./services/versionService";
 import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
-import type { ChapterVersion, NovelProject, SavedChapter } from "./types/story";
+import type { NovelProject, SavedChapter } from "./types/story";
+import type {
+  PersonConflict,
+  WorkCharacter,
+  WorkStoryline,
+  WorkbenchModal,
+  WritingSettings,
+} from "./types/workbench";
 import "./white.css";
 
-const LegacyApp = lazy(() => import("./LegacyApp"));
-
-type DialogMode = "" | "search" | "notes" | "newnote" | "chapters" | "works" | "history";
+type DialogMode = "" | "search" | "notes" | "newnote" | "chapters" | "works";
 
 type SessionPosition = { start: number; end: number; scrollTop: number };
 
@@ -205,10 +235,24 @@ function App() {
   const [handoffTick, setHandoffTick] = useState(0);
   const [aiBusy, setAiBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [legacyOpen, setLegacyOpen] = useState(false);
   const [storageFallback, setStorageFallback] = useState(!testLocalStorage());
   const [restoreTick, setRestoreTick] = useState(0);
-  const [sessionReloadTick, setSessionReloadTick] = useState(0);
+  const [workbenchModal, setWorkbenchModal] = useState<WorkbenchModal>("");
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreFocusHold, setMoreFocusHold] = useState(false);
+  const [worksFocusSignal, setWorksFocusSignal] = useState(0);
+  const [exportTargetProjectId, setExportTargetProjectId] = useState("");
+  const [versionsInitialChapter, setVersionsInitialChapter] = useState(0);
+  const [versionUndo, setVersionUndo] = useState<VersionUndo | null>(null);
+  const [undoToast, setUndoToast] = useState<VersionUndo | null>(null);
+  const [characters, setCharacters] = useState<WorkCharacter[]>([]);
+  const [storylines, setStorylines] = useState<WorkStoryline[]>([]);
+  const [workSettings, setWorkSettings] = useState<WritingSettings>(defaultWritingSettings);
+  const [characterConflicts, setCharacterConflicts] = useState<PersonConflict[]>([]);
+  const [storylineConflicts, setStorylineConflicts] = useState<PersonConflict[]>([]);
+  const [activeSession, setActiveSession] = useState<WorkActiveSession | null>(null);
+  const [handoffManualOpen, setHandoffManualOpen] = useState(false);
+  const [modelConfigured, setModelConfigured] = useState(false);
 
   const viewportRef = useRef<HTMLElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -224,6 +268,26 @@ function App() {
   const workButtonRef = useRef<HTMLButtonElement | null>(null);
   const chaptersButtonRef = useRef<HTMLButtonElement | null>(null);
   const historyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const workbenchOwnerRef = useRef<HTMLElement | null>(null);
+  const workbenchModalRef = useRef<WorkbenchModal>("");
+  workbenchModalRef.current = workbenchModal;
+  const moreOpenRef = useRef(false);
+  moreOpenRef.current = moreOpen;
+  const undoToastTimerRef = useRef(0);
+  const versionUndoRef = useRef<VersionUndo | null>(null);
+  versionUndoRef.current = versionUndo;
+  const idleSaveTimerRef = useRef(0);
+  const saveNowRef = useRef<(options?: { showPanel?: boolean; silent?: boolean; manual?: boolean }) => Promise<void>>(async () => undefined);
+  const workSettingsRef = useRef<WritingSettings>(defaultWritingSettings);
+  workSettingsRef.current = workSettings;
+  const charactersRef = useRef<WorkCharacter[]>([]);
+  charactersRef.current = characters;
+  const storylinesRef = useRef<WorkStoryline[]>([]);
+  storylinesRef.current = storylines;
+  const activeSessionRef = useRef<WorkActiveSession | null>(null);
+  activeSessionRef.current = activeSession;
+  const handoffOpenRef = useRef(false);
 
   const dialogModeRef = useRef<DialogMode>("");
   dialogModeRef.current = dialogMode;
@@ -488,10 +552,28 @@ function App() {
     }
   };
 
+  const scheduleIdleSave = () => {
+    window.clearTimeout(idleSaveTimerRef.current);
+    idleSaveTimerRef.current = 0;
+    if (workSettingsRef.current.autoSave === false) return;
+    idleSaveTimerRef.current = window.setTimeout(() => {
+      idleSaveTimerRef.current = 0;
+      const project = activeProjectRef.current;
+      const chapterId = activeChapterRef.current;
+      if (!project) return;
+      const savedContent = readSavedChapters(project.id).find((item) => item.id === chapterId)?.content;
+      const current = editorValue();
+      if (savedContent !== current) void saveNowRef.current({ showPanel: false, silent: true, manual: false });
+    }, 1100);
+  };
+
   const commitInput = (value: string) => {
     const chapterId = activeChapterRef.current;
     const previous = draftsRef.current[chapterId] ?? "";
+    let changed = false;
     if (previous !== value) {
+      changed = true;
+      if (handoffManualOpen) setHandoffManualOpen(false);
       adjustNotes(previous, value);
       const next = { ...draftsRef.current, [chapterId]: value };
       draftsRef.current = next;
@@ -503,6 +585,7 @@ function App() {
     updateProgress();
     updateSelection();
     updateDeckAutoHide();
+    if (changed) scheduleIdleSave();
   };
 
   const closePanel = (restore = true) => {
@@ -537,7 +620,7 @@ function App() {
     if (!el) return;
     const margin = 14;
     const above = mode === "chapters";
-    const width = Math.min(mode === "chapters" || mode === "works" ? 340 : 358, window.innerWidth - 30);
+    const width = Math.min(mode === "chapters" ? 340 : mode === "works" ? 360 : 358, window.innerWidth - 30);
     let x = 15;
     let y = 120;
     if (mode === "newnote" && pendingNoteRef.current) {
@@ -555,15 +638,267 @@ function App() {
     setPanelStyle({
       left: Math.max(margin, Math.min(window.innerWidth - width - margin, x)),
       top: Math.max(margin, Math.min(window.innerHeight - 60, top)),
-      maxHeight: Math.max(150, Math.min(430, available)),
+      maxHeight: Math.max(150, Math.min(mode === "works" ? 600 : 430, available)),
     });
   };
 
+  const clearUndoToast = () => {
+    window.clearTimeout(undoToastTimerRef.current);
+    undoToastTimerRef.current = 0;
+    setUndoToast(null);
+  };
+
+  const closeMoreMenu = (restore = false) => {
+    if (!moreOpenRef.current) return;
+    moreOpenRef.current = false;
+    setMoreOpen(false);
+    if (restore) {
+      window.setTimeout(() => moreButtonRef.current?.focus({ preventScroll: true }), 0);
+    }
+  };
+
+  const closeWorkbench = (restore = true) => {
+    const mode = workbenchModalRef.current;
+    if (!mode) return;
+    workbenchModalRef.current = "";
+    setWorkbenchModal("");
+    const owner = workbenchOwnerRef.current;
+    workbenchOwnerRef.current = null;
+    const pendingUndo = versionUndoRef.current;
+    setVersionUndo(null);
+    versionUndoRef.current = null;
+    if (mode === "versions" && pendingUndo && restore) {
+      clearUndoToast();
+      setUndoToast(pendingUndo);
+      undoToastTimerRef.current = window.setTimeout(() => setUndoToast(null), 9000);
+    }
+    if (restore) {
+      window.setTimeout(() => {
+        const editor = editorRef.current;
+        const target = owner && owner.isConnected ? owner : editor;
+        target?.focus({ preventScroll: true });
+        if (target === editor && editor && editor.selectionStart === editor.selectionEnd) {
+          const pos = sessionPositionsRef.current.get(activeChapterRef.current);
+          if (pos) editor.setSelectionRange(pos.start, pos.end);
+        }
+      }, 0);
+    }
+  };
+
+  const openWorkbench = (
+    mode: Exclude<WorkbenchModal, "">,
+    owner?: HTMLElement | null,
+    extra?: { projectId?: string; chapterId?: number },
+  ) => {
+    if (focusModeRef.current) return;
+    if (dialogModeRef.current) closePanel(false);
+    closeMoreMenu(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    if (mode === "export") {
+      setExportTargetProjectId(extra?.projectId ?? activeProjectIdRef.current);
+    }
+    if (mode === "versions") {
+      setVersionsInitialChapter(extra?.chapterId ?? activeChapterRef.current);
+    }
+    if (mode === "characters" || mode === "storylines") {
+      const projectId = activeProjectIdRef.current;
+      setCharacters(readCharacters(projectId));
+      setStorylines(readStorylines(projectId));
+      if (mode === "characters") setCharacterConflicts(readCharacterConflicts(projectId));
+      if (mode === "storylines") setStorylineConflicts(readStorylineConflicts(projectId));
+    }
+    workbenchOwnerRef.current =
+      owner ??
+      (document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      document.activeElement !== document.documentElement
+        ? document.activeElement
+        : editorRef.current);
+    workbenchModalRef.current = mode;
+    setWorkbenchModal(mode);
+  };
+
+  const openWorksPanel = (focusImport = false, owner: HTMLElement | null = workButtonRef.current) => {
+    if (focusModeRef.current) return;
+    if (dialogModeRef.current === "works") {
+      if (focusImport) {
+        setWorksFocusSignal((value) => value + 1);
+        window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 0);
+        return;
+      }
+      closePanel(true);
+      return;
+    }
+    if (workbenchModalRef.current) closeWorkbench(false);
+    closeMoreMenu(false);
+    if (dialogModeRef.current) closePanel(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    capture();
+    pendingNoteRef.current = null;
+    setPendingNote(null);
+    panelOwnerRef.current = owner;
+    dialogModeRef.current = "works";
+    setDialogMode("works");
+    setWorksFocusSignal(focusImport ? (value) => value + 1 : 0);
+    if (focusImport) {
+      window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 30);
+    }
+  };
+
+  const openMoreMenu = () => {
+    if (focusModeRef.current) return;
+    if (dialogModeRef.current) closePanel(false);
+    if (workbenchModalRef.current) closeWorkbench(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    moreOpenRef.current = true;
+    setMoreOpen(true);
+  };
+
+  const toggleMoreMenu = () => {
+    if (moreOpenRef.current) closeMoreMenu(true);
+    else openMoreMenu();
+  };
+
+  const replaceDraftContent = (chapterId: number, content: string) => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    const next = { ...draftsRef.current, [chapterId]: content };
+    draftsRef.current = next;
+    setDrafts(next);
+    try {
+      saveWhiteDrafts(project.id, next);
+    } catch {
+      /* ignore */
+    }
+    if (activeChapterRef.current !== chapterId) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    const start = Math.min(editor.selectionStart, content.length);
+    const end = Math.min(editor.selectionEnd, content.length);
+    suppressRef.current = true;
+    editor.value = content;
+    resizeEditor();
+    editor.setSelectionRange(start, Math.max(start, end));
+    suppressRef.current = false;
+    updateProgress();
+    updateSelection();
+    updateDeckAutoHide();
+  };
+
+  const applyVersionUndo = (undo: VersionUndo | null) => {
+    if (!undo) return;
+    removeVersionById(undo.projectId, undo.chapterId, undo.backupVersionId);
+    if (undo.projectId === activeProjectIdRef.current) {
+      replaceDraftContent(undo.chapterId, undo.previousContent);
+    } else {
+      const stored = readWhiteDrafts(undo.projectId);
+      stored[String(undo.chapterId)] = undo.previousContent;
+      saveWhiteDrafts(undo.projectId, stored);
+    }
+    clearUndoToast();
+  };
+
+  const jumpToChapterIndex = (chapterIndex: number) => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    const chapter = project.chapters[chapterIndex];
+    closeWorkbench(false);
+    closePanel(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(false);
+    setHandoffManualOpen(false);
+    setPeek(null);
+    if (!chapter) {
+      editorRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (chapter.id === activeChapterRef.current) {
+      window.setTimeout(() => {
+        const viewport = viewportRef.current;
+        if (viewport) viewport.scrollTop = 0;
+        compactRef.current = false;
+        setTitleCompact(false);
+        editorRef.current?.focus({ preventScroll: true });
+        editorRef.current?.setSelectionRange(0, 0);
+        capture();
+        updateProgress();
+        updateSelection();
+        updateDeckAutoHide();
+        persistPositionNow();
+      }, 0);
+    } else {
+      navigate(chapter.id);
+    }
+  };
+
+  const handleMoreAction = (action: MoreAction) => {
+    closeMoreMenu(false);
+    if (action === "export") {
+      openWorkbench("export", moreButtonRef.current, { projectId: activeProjectIdRef.current });
+    } else if (action === "import") {
+      openWorksPanel(true, workButtonRef.current);
+    } else if (action === "versions") {
+      openWorkbench("versions", moreButtonRef.current, { chapterId: activeChapterRef.current });
+    } else {
+      openWorkbench(action, moreButtonRef.current);
+    }
+  };
+
+  const updateWorkSettings = (next: WritingSettings) => {
+    setWorkSettings(next);
+    workSettingsRef.current = next;
+    const project = activeProjectRef.current;
+    if (project) saveWritingSettings(project.id, next);
+    if (next.autoSave === false) {
+      window.clearTimeout(idleSaveTimerRef.current);
+      idleSaveTimerRef.current = 0;
+    }
+  };
+
+  const updateCharactersState = (next: WorkCharacter[]) => {
+    setCharacters(next);
+    charactersRef.current = next;
+    const project = activeProjectRef.current;
+    if (project) saveCharacters(project.id, next);
+  };
+
+  const updateStorylinesState = (next: WorkStoryline[]) => {
+    setStorylines(next);
+    storylinesRef.current = next;
+    const project = activeProjectRef.current;
+    if (project) saveStorylines(project.id, next);
+  };
+
+  const refreshModelConfigured = () => {
+    void getModelConfigWithKey()
+      .then((config) => setModelConfigured(Boolean(config.apiKey.trim())))
+      .catch(() => setModelConfigured(false));
+  };
+
   const openPanel = (mode: Exclude<DialogMode, "newnote">, owner: HTMLElement | null) => {
+    if (mode === "works") {
+      openWorksPanel(false, owner);
+      return;
+    }
     if (dialogModeRef.current === mode) {
       closePanel(true);
       return;
     }
+    if (mode === "search" && focusModeRef.current) return;
+    if (workbenchModalRef.current) closeWorkbench(false);
+    closeMoreMenu(false);
     if (mode === "search") {
       capture();
       setSearchInput("");
@@ -576,6 +911,9 @@ function App() {
     setPendingNote(null);
     setSelectionPos(null);
     setPeek(null);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
+    setChangePanelOpen(false);
     dialogModeRef.current = mode;
     setDialogMode(mode);
   };
@@ -742,9 +1080,15 @@ function App() {
   };
 
   const newNote = () => {
-    if (composingRef.current) return;
+    if (composingRef.current || focusModeRef.current) return;
     const editor = editorRef.current;
     if (!editor || editor.selectionStart === editor.selectionEnd) return;
+    if (workbenchModalRef.current) closeWorkbench(false);
+    closeMoreMenu(false);
+    if (dialogModeRef.current) closePanel(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(true);
+    setHandoffManualOpen(false);
     capture();
     const pending: PendingNote = {
       chapterId: activeChapterRef.current,
@@ -818,6 +1162,13 @@ function App() {
     let snapshot = liveSnapshot;
     if (entering) {
       if (dialogModeRef.current) closePanel(false);
+      if (workbenchModalRef.current) closeWorkbench(false);
+      closeMoreMenu(false);
+      if (workSettingsRef.current.focusHideOverlays !== false) {
+        setChangePanelOpen(false);
+        setHandoffDismissed(true);
+        setHandoffManualOpen(false);
+      }
       focusSnapshotRef.current = {
         projectId: activeProjectIdRef.current,
         chapterId: activeChapterRef.current,
@@ -846,9 +1197,10 @@ function App() {
     setRestoreTick((tick) => tick + 1);
   };
 
-  const saveNow = async (options: { showPanel?: boolean; silent?: boolean } = {}) => {
+  const saveNow = async (options: { showPanel?: boolean; silent?: boolean; manual?: boolean } = {}) => {
     const showPanel = options.showPanel ?? true;
     const silent = options.silent ?? false;
+    const manual = options.manual ?? true;
     const project = activeProjectRef.current;
     const chapterId = activeChapterRef.current;
     if (!project) return;
@@ -874,7 +1226,9 @@ function App() {
     try {
       await saveSavedChapter(project.id, project.title, nextChapter);
       saveSavedChapters(project.id, nextSaved);
-      saveChapterVersion(project.id, { ...nextChapter, wordCount: words });
+      if (manual && (!previous || previous.content !== content)) {
+        recordManualSnapshot(project.id, chapterId, chapter.title, content, "手动保存");
+      }
       const nextProjects = readProjects().map((item) =>
         item.id !== project.id
           ? item
@@ -897,12 +1251,11 @@ function App() {
       capture();
       persistPositionNow();
       if (showPanel) setChangePanelOpen(true);
-      const config = readModelConfig();
-      const charter = readCreativeCharter(project.id);
+      const config = await getModelConfigWithKey();
       const report = await recordChapterSave(project.id, previous, nextChapter);
       setActiveReportId(report.id);
       refreshReports(project.id, chapterId);
-      void analyzeSaveReport(project.id, previous, nextChapter, config, charter)
+      void analyzeSaveReport(project.id, previous, nextChapter, config, undefined)
         .catch((error) => console.error("无法完成本章变化提取", error))
         .finally(() => refreshReports(project.id, chapterId));
       if (!silent) setNotice("已保存到本机。");
@@ -912,6 +1265,8 @@ function App() {
       savingRef.current = false;
     }
   };
+
+  saveNowRef.current = saveNow;
 
   const resolveChange = async (reportId: string, changeId: string, action: "confirm" | "ignore") => {
     const project = activeProjectRef.current;
@@ -924,9 +1279,9 @@ function App() {
   const continueWithHandoff = async () => {
     const project = activeProjectRef.current;
     if (!project || aiBusy) return;
-    const config = readModelConfig();
+    const config = await getModelConfigWithKey();
     if (!config.apiKey.trim()) {
-      setNotice("请先在完整工作台配置模型与 API Key。");
+      setNotice("请先在设置中配置模型与 API Key。");
       return;
     }
     setAiBusy(true);
@@ -935,9 +1290,8 @@ function App() {
         project,
         chapters: savedChaptersRef.current,
         analysis: readStoryAnalysis(project.id),
-        library: readLibrary(project.id),
-        skills: availableSkills(readSkills(project.id)),
-        charter: readCreativeCharter(project.id),
+        library: [],
+        skills: [],
       });
       const previous = editorValue();
       const next = `${previous}${previous.trim() ? "\n\n" : ""}${continuation.trim()}`;
@@ -957,48 +1311,6 @@ function App() {
     } finally {
       setAiBusy(false);
     }
-  };
-
-  const restoreVersion = (version: ChapterVersion) => {
-    const editor = editorRef.current;
-    const chapterId = activeChapterRef.current;
-    const previous = draftsRef.current[chapterId] ?? "";
-    if (editor) editor.value = version.content;
-    adjustNotes(previous, version.content);
-    const next = { ...draftsRef.current, [chapterId]: version.content };
-    draftsRef.current = next;
-    setDrafts(next);
-    persistDraftNow();
-    resizeEditor();
-    closePanel(false);
-    const max = version.content.length;
-    if (editor) {
-      editor.focus({ preventScroll: true });
-      editor.setSelectionRange(max, max);
-      resizeEditor();
-    }
-    capture();
-    updateProgress();
-    updateDeckAutoHide();
-    setNotice("已恢复历史版本到编辑器，请确认后按 ⌘S 保存。");
-  };
-
-  const openLegacy = async () => {
-    closePanel(false);
-    await saveNow({ showPanel: false, silent: true });
-    setLegacyOpen(true);
-  };
-
-  const closeLegacy = () => {
-    setLegacyOpen(false);
-    const nextProjects = readProjects();
-    const nextActiveId = readActiveProjectId(nextProjects);
-    setProjects(nextProjects);
-    projectsRef.current = nextProjects;
-    pendingRestoreRef.current = null;
-    saveActiveProjectId(nextActiveId);
-    setActiveProjectId(nextActiveId);
-    setSessionReloadTick((tick) => tick + 1);
   };
 
   const jumpSearch = (match: SearchMatch) => {
@@ -1120,6 +1432,25 @@ function App() {
     }
   };
 
+  const toggleHandoffManual = () => {
+    if (focusModeRef.current) return;
+    if (!activeProjectRef.current || activeProjectRef.current.chapters.length < 2) {
+      setNotice("第一章没有上一章前情。");
+      return;
+    }
+    if (handoffOpenRef.current) {
+      setHandoffDismissed(true);
+      setHandoffManualOpen(false);
+      return;
+    }
+    if (dialogModeRef.current) closePanel(false);
+    if (workbenchModalRef.current) closeWorkbench(false);
+    closeMoreMenu(false);
+    setChangePanelOpen(false);
+    setHandoffDismissed(false);
+    setHandoffManualOpen(true);
+  };
+
   // actionsRef provides stable access for global listeners without stale closures.
   const actionsRef = useRef({
     closePanel,
@@ -1136,7 +1467,13 @@ function App() {
     updateSelection,
     updateDeckAutoHide,
     positionPanel,
-    updateSelectionFromMeta: updateSelection,
+    closeMoreMenu,
+    openWorkbench,
+    closeWorkbench,
+    openWorksPanel,
+    toggleMoreMenu,
+    toggleHandoffManual,
+    historyButton: () => historyButtonRef.current,
   });
   actionsRef.current = {
     closePanel,
@@ -1153,7 +1490,13 @@ function App() {
     updateSelection,
     updateDeckAutoHide,
     positionPanel,
-    updateSelectionFromMeta: updateSelection,
+    closeMoreMenu,
+    openWorkbench,
+    closeWorkbench,
+    openWorksPanel,
+    toggleMoreMenu,
+    toggleHandoffManual,
+    historyButton: () => historyButtonRef.current,
   };
 
   // Initial storage boot + demo seed.
@@ -1163,6 +1506,9 @@ function App() {
       try {
         const location = await initializePersistentStorage();
         if (cancelled) return;
+        await migrateModelSecrets();
+        if (cancelled) return;
+        refreshModelConfigured();
         setStorageFallback(location.mode === "browser" && !testLocalStorage());
         const seeded = await ensureWhiteWorkspace();
         if (cancelled) return;
@@ -1209,6 +1555,20 @@ function App() {
     setSavedChapters(saved);
     notesRef.current = readWhiteNotes(project.id);
     setNotes(notesRef.current);
+    ensureWorkbenchSeeds(project, (chapterId) => map[chapterId] ?? "");
+    charactersRef.current = readCharacters(project.id);
+    setCharacters(charactersRef.current);
+    storylinesRef.current = readStorylines(project.id);
+    setStorylines(storylinesRef.current);
+    const settings = readWritingSettings(project.id);
+    workSettingsRef.current = settings;
+    setWorkSettings(settings);
+    setCharacterConflicts(readCharacterConflicts(project.id));
+    setStorylineConflicts(readStorylineConflicts(project.id));
+    setActiveSession(ensureActiveSession(project.id, project.chapters.map((chapter) => chapter.id), map));
+    setHandoffManualOpen(false);
+    setVersionUndo(null);
+    versionUndoRef.current = null;
     setBackStack([]);
     backStackRef.current = [];
     setChangePanelOpen(false);
@@ -1261,7 +1621,7 @@ function App() {
     setActiveReportId(nextReports[0]?.id ?? null);
     setHandoffTick((tick) => tick + 1);
     setRestoreTick((tick) => tick + 1);
-  }, [ready, activeProjectId, sessionReloadTick]);
+  }, [ready, activeProjectId]);
 
   // Paint the chapter textarea, restore selection/scroll and focus after chapter/project changes.
   useLayoutEffect(() => {
@@ -1337,6 +1697,13 @@ function App() {
       return () => window.clearTimeout(timer);
     }
     positionPanel();
+    if (dialogMode === "works" && worksFocusSignal > 0) {
+      const timer = window.setTimeout(
+        () => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }),
+        0,
+      );
+      return () => window.clearTimeout(timer);
+    }
     const first = panelRef.current?.querySelector<HTMLElement>(".result");
     if (first) first.focus({ preventScroll: true });
     return undefined;
@@ -1356,42 +1723,122 @@ function App() {
 
   // Global keyboard shortcuts, outside-click closing, selection, scroll & resize listeners.
   useEffect(() => {
+    const isAppShortcut = (event: KeyboardEvent) => {
+      if (!event.metaKey) return false;
+      const code = event.code;
+      if (event.altKey) return code === "ArrowDown" || code === "KeyA";
+      if (event.shiftKey) {
+        return ["KeyI", "KeyE", "KeyH", "KeyT", "KeyC", "KeyL", "KeyX", "KeyO"].includes(code);
+      }
+      return ["KeyF", "KeyS", "Slash", "Comma"].includes(code);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || composingRef.current || event.keyCode === 229) return;
       const actions = actionsRef.current;
-      const mode = dialogModeRef.current;
-      if (mode) {
+      const focus = focusModeRef.current;
+      const shortcut = isAppShortcut(event);
+      if (workbenchModalRef.current) {
+        if (event.key === "Escape") return;
+        if (!shortcut) return;
+        actions.closeWorkbench(false);
+      }
+      if (moreOpenRef.current) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          actions.closeMoreMenu(true);
+          return;
+        }
+        if (!shortcut) return;
+        actions.closeMoreMenu(false);
+      }
+      if (dialogModeRef.current) {
         if (event.key === "Escape") {
           event.preventDefault();
           actions.closePanel(true);
+          return;
         }
-        return;
+        if (!shortcut) return;
+        actions.closePanel(false);
       }
-      if (event.metaKey && !event.altKey && !event.shiftKey && event.code === "KeyF" && !focusModeRef.current) {
-        event.preventDefault();
-        actions.openSearchFromKeyboard();
-        return;
-      }
-      if (event.metaKey && !event.altKey && !event.shiftKey && event.code === "KeyS") {
-        event.preventDefault();
-        actions.capture();
-        void actions.saveNow({ showPanel: true });
-        return;
-      }
-      if (event.metaKey && event.altKey && event.code === "ArrowDown" && !focusModeRef.current) {
-        event.preventDefault();
-        trackRef.current?.querySelector<HTMLButtonElement>('.segment[aria-current="true"]')?.focus({ preventScroll: true });
-        return;
-      }
-      if (event.metaKey && event.altKey && event.code === "KeyA") {
-        event.preventDefault();
-        actions.newNote();
-        return;
-      }
-      if (event.metaKey && event.shiftKey && !event.altKey && event.code === "KeyE") {
-        event.preventDefault();
-        actions.toggleFocus();
-        return;
+      if (event.metaKey) {
+        if (!event.altKey && !event.shiftKey && event.code === "KeyF") {
+          if (focus) return;
+          event.preventDefault();
+          actions.openSearchFromKeyboard();
+          return;
+        }
+        if (!event.altKey && !event.shiftKey && event.code === "KeyS") {
+          event.preventDefault();
+          actions.capture();
+          void actions.saveNow({ showPanel: true, manual: true });
+          return;
+        }
+        if (!event.altKey && event.shiftKey && event.code === "KeyI") {
+          if (focus) return;
+          event.preventDefault();
+          actions.toggleHandoffManual();
+          return;
+        }
+        if (event.altKey && !event.shiftKey && event.code === "ArrowDown") {
+          if (focus) return;
+          event.preventDefault();
+          trackRef.current?.querySelector<HTMLButtonElement>('.segment[aria-current="true"]')?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.altKey && !event.shiftKey && event.code === "KeyA") {
+          event.preventDefault();
+          actions.newNote();
+          return;
+        }
+        if (!event.altKey && event.shiftKey && event.code === "KeyE") {
+          event.preventDefault();
+          actions.toggleFocus();
+          return;
+        }
+        if (!focus) {
+          if (!event.altKey && !event.shiftKey && event.code === "Slash") {
+            event.preventDefault();
+            actions.toggleMoreMenu();
+            return;
+          }
+          if (!event.altKey && !event.shiftKey && event.code === "Comma") {
+            event.preventDefault();
+            actions.openWorkbench("settings", moreButtonRef.current);
+            return;
+          }
+          if (!event.altKey && event.shiftKey) {
+            if (event.code === "KeyH") {
+              event.preventDefault();
+              actions.openWorkbench("versions", actions.historyButton(), { chapterId: activeChapterRef.current });
+              return;
+            }
+            if (event.code === "KeyT") {
+              event.preventDefault();
+              actions.openWorkbench("sessions", moreButtonRef.current);
+              return;
+            }
+            if (event.code === "KeyC") {
+              event.preventDefault();
+              actions.openWorkbench("characters", moreButtonRef.current);
+              return;
+            }
+            if (event.code === "KeyL") {
+              event.preventDefault();
+              actions.openWorkbench("storylines", moreButtonRef.current);
+              return;
+            }
+            if (event.code === "KeyX") {
+              event.preventDefault();
+              actions.openWorkbench("export", moreButtonRef.current, { projectId: activeProjectIdRef.current });
+              return;
+            }
+            if (event.code === "KeyO") {
+              event.preventDefault();
+              actions.openWorksPanel(true, workButtonRef.current);
+              return;
+            }
+          }
+        }
       }
       if (event.key === "Escape") {
         const selectionVisible = Boolean(selectionBarRef.current && !selectionBarRef.current.hidden);
@@ -1415,10 +1862,13 @@ function App() {
     };
 
     const onOutsidePointer = (event: PointerEvent) => {
-      const mode = dialogModeRef.current;
-      if (!mode || mode === "search") return;
       const target = event.target as Element | null;
       if (!target) return;
+      if (moreOpenRef.current && !target.closest("#more-wrap") && !target.closest("#more-menu")) {
+        actionsRef.current.closeMoreMenu(false);
+      }
+      const mode = dialogModeRef.current;
+      if (!mode || mode === "search") return;
       if (panelRef.current?.contains(target)) return;
       if (target.closest("[data-panel-trigger]")) return;
       actionsRef.current.closePanel(true);
@@ -1451,7 +1901,16 @@ function App() {
       const deck = deckRef.current;
       if (!deck) return;
       const rect = deck.getBoundingClientRect();
+      const moreRect = document.getElementById("more-wrap")?.getBoundingClientRect();
+      const inMore = Boolean(
+        moreRect &&
+          event.clientX >= moreRect.left - 10 &&
+          event.clientX <= moreRect.right + 10 &&
+          event.clientY >= moreRect.top - 10 &&
+          event.clientY <= moreRect.bottom + 10,
+      );
       const inZone =
+        inMore ||
         (event.clientX >= rect.left - 24 &&
           event.clientX <= rect.right + 24 &&
           event.clientY >= rect.top - 16 &&
@@ -1476,6 +1935,9 @@ function App() {
       actionsRef.current.capture();
       actionsRef.current.persistDraftNow();
       actionsRef.current.persistPositionNow();
+      const project = activeProjectRef.current;
+      const session = activeSessionRef.current;
+      if (project && session) persistActiveSession(project.id, session);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -1496,17 +1958,17 @@ function App() {
     };
   }, []);
 
-  const deckCollapsed = deckAutoHidden && !deckHovered && !deckFocused && !focusMode;
+  const deckCollapsed = deckAutoHidden && !deckHovered && !deckFocused && !moreFocusHold && !moreOpen && !focusMode;
 
   const handoff = useMemo(() => {
-    if (!activeProject || !handoffEligible) return null;
+    if (!activeProject || activeIndex <= 0 || (!handoffEligible && !handoffManualOpen)) return null;
     void handoffTick;
     try {
       return readWritingHandoff(activeProject, activeChapterId, draft);
     } catch {
       return null;
     }
-  }, [activeProject, activeChapterId, draft, handoffEligible, handoffTick, savedChapters]);
+  }, [activeProject, activeChapterId, draft, handoffEligible, handoffManualOpen, handoffTick, savedChapters, activeIndex]);
 
   const handoffEntries = useMemo<HandoffEntry[]>(() => {
     if (!handoff || !activeProject || activeIndex < 0) return [];
@@ -1565,14 +2027,18 @@ function App() {
     return entries;
   }, [handoff, activeProject, activeIndex]);
 
+  const keepOverlays = focusMode && workSettings.focusHideOverlays === false;
   const showHandoff =
     ready &&
-    handoffEligible &&
-    !handoffDismissed &&
-    !focusMode &&
+    Boolean(activeProject && activeIndex > 0) &&
+    (handoffManualOpen || (workSettings.autoRecap !== false && handoffEligible && !handoffDismissed)) &&
+    (!focusMode || keepOverlays) &&
     !dialogMode &&
     !changePanelOpen &&
-    !legacyOpen;
+    !workbenchModal &&
+    !moreOpen;
+
+  handoffOpenRef.current = showHandoff;
 
   const activeReport = reports.find((report) => report.id === activeReportId) ?? reports[0] ?? null;
   const confirmedCount = activeProject ? confirmedStoryFacts(activeProject.id).length : 0;
@@ -1656,60 +2122,45 @@ function App() {
     }
     if (dialogMode === "works") {
       return (
-        <>
-          <div className="dlg-head">
-            <h2 id="dialog-title">切换作品</h2>
-            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
-              <WhiteIcon name="close" size={15} />
-            </button>
-          </div>
-          <div className="dialog-body works-list">
-            {projects.map((project, index) => {
-              const isActive = project.id === activeProjectId;
-              let chapterId = activeChapterId;
-              if (!isActive) {
-                const pos = readWritingPosition(project.id);
-                chapterId =
-                  pos && project.chapters.some((chapter) => chapter.id === pos.chapterId)
-                    ? pos.chapterId
-                    : project.chapters[0]?.id ?? 0;
-              }
-              const chapter = project.chapters.find((item) => item.id === chapterId);
-              return (
-                <button
-                  className="result work-result"
-                  key={project.id}
-                  onClick={() => {
-                    closePanel(false);
-                    switchProject(project.id);
-                  }}
-                >
-                  <span className={`cover ${index % 2 === 1 ? "alt" : ""}`}>
-                    <WhiteIcon name={index % 2 === 1 ? "roof" : "cover"} />
-                  </span>
-                  <span>
-                    {project.title}
-                    <small>
-                      {project.chapters.length} 章 · {chapter?.title ?? "暂无章节"}
-                    </small>
-                  </span>
-                  <WhiteIcon name={isActive ? "check" : "right"} size={16} />
-                </button>
-              );
-            })}
-            <div className="panel-footer">
-              <button
-                className="link-action"
-                onClick={() => {
-                  void openLegacy();
-                }}
-              >
-                完整工作台（AI 续写 · 模型设置 · 故事线）↗
-              </button>
-              <p className="panel-note">故事 Agent、创作宪章、Skills、资料库、导入导出与码字统计均在完整工作台。</p>
-            </div>
-          </div>
-        </>
+        <WorksPanel
+          projects={projects}
+          activeProjectId={activeProjectId}
+          activeChapterId={activeChapterId}
+          focusImportSignal={worksFocusSignal}
+          onClose={() => closePanel(true)}
+          onSelectWork={(projectId) => {
+            closePanel(false);
+            switchProject(projectId);
+          }}
+          onExportWork={(projectId) => {
+            closePanel(false);
+            openWorkbench("export", workButtonRef.current, { projectId });
+          }}
+          onCreateWork={(title) => {
+            const existing = projectsRef.current;
+            if (existing.some((project) => project.title === title.trim())) {
+              return { ok: false, error: "已有同名作品，请换一个名字。" };
+            }
+            const project = createBlankProject(title, existing);
+            const next = [...existing, project];
+            saveProjects(next);
+            projectsRef.current = next;
+            setProjects(next);
+            return { ok: true, project };
+          }}
+          onImportParsed={async (parsed: ParsedImport, filename: string) => {
+            const project = await createImportedProject(parsed, filename, projectsRef.current);
+            const next = [...projectsRef.current, project];
+            saveProjects(next);
+            projectsRef.current = next;
+            setProjects(next);
+            return project;
+          }}
+          onOpenImported={(projectId) => {
+            closePanel(false);
+            switchProject(projectId);
+          }}
+        />
       );
     }
     if (dialogMode === "notes") {
@@ -1776,45 +2227,11 @@ function App() {
         </>
       );
     }
-    if (dialogMode === "history") {
-      const history = readChapterHistory(activeProject.id, activeChapterId);
-      return (
-        <>
-          <div className="dlg-head">
-            <h2 id="dialog-title">版本历史</h2>
-            <button className="round close-btn" onClick={() => closePanel()} aria-label="关闭对话框">
-              <WhiteIcon name="close" size={15} />
-            </button>
-          </div>
-          <div className="dialog-body">
-            {history.length ? (
-              history.map((version, index) => (
-                <button
-                  className="result history-result"
-                  key={`${version.savedAt}-${index}`}
-                  onClick={() => restoreVersion(version)}
-                >
-                  <span>
-                    {new Date(version.savedAt).toLocaleString("zh-CN")}
-                    <small>
-                      {version.wordCount.toLocaleString("zh-CN")} 字 · 点击恢复到编辑器
-                    </small>
-                  </span>
-                  <WhiteIcon name="right" size={16} />
-                </button>
-              ))
-            ) : (
-              <p className="empty">保存正文后，这里会保留最近 30 个版本。恢复后仍需按 ⌘S 确认保存。</p>
-            )}
-          </div>
-        </>
-      );
-    }
     return null;
   };
 
   return (
-    <div className={`white-app ${focusMode ? "focus" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}>
+    <div className={`white-app ${focusMode ? "focus" : ""} ${keepOverlays ? "keep-overlays" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}>
       <header className="top">
         <button
           className="work"
@@ -1822,7 +2239,7 @@ function App() {
           ref={workButtonRef}
           aria-label="切换作品"
           aria-expanded={dialogMode === "works"}
-          onClick={() => openPanel("works", workButtonRef.current)}
+          onClick={() => openWorksPanel(false, workButtonRef.current)}
         >
           <span className={`cover ${activeProjectId === "rooftop-library" || projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "alt" : ""}`}>
             <WhiteIcon name={projects.findIndex((item) => item.id === activeProjectId) % 2 === 1 ? "roof" : "cover"} />
@@ -1906,11 +2323,28 @@ function App() {
         }}
       >
         <article className="manuscript">
-          <div className="meta">
-            <span>
-              <WhiteIcon name="paragraph" style={{ width: 16, height: 16 }} />
-            </span>
-            <span>{chapterLabel}</span>
+          <div className="meta-row">
+            <div className="meta">
+              <span>
+                <WhiteIcon name="paragraph" style={{ width: 16, height: 16 }} />
+              </span>
+              <span>{chapterLabel}</span>
+            </div>
+            {activeIndex > 0 && (
+              <button
+                className="recap-entry"
+                id="recap-entry"
+                type="button"
+                data-action="recap"
+                aria-keyshortcuts="Meta+Shift+I"
+                title="前情回顾 · ⌘⇧I"
+                aria-expanded={showHandoff}
+                onClick={toggleHandoffManual}
+              >
+                <WhiteIcon name="bookmark" size={13} />
+                <span>前情</span>
+              </button>
+            )}
           </div>
           <h1 id="chapter-name" className={titleCompact ? "is-compact" : ""}>
             {currentChapter?.title ?? "未命名章节"}
@@ -1929,11 +2363,11 @@ function App() {
             </button>
             <button
               className="history-link"
-              data-panel-trigger
               ref={historyButtonRef}
-              aria-expanded={dialogMode === "history"}
-              title="版本历史：每次保存都会保留一个章节版本"
-              onClick={() => openPanel("history", historyButtonRef.current)}
+              aria-keyshortcuts="Meta+Shift+H"
+              aria-haspopup="dialog"
+              title="版本历史 · ⌘⇧H"
+              onClick={() => openWorkbench("versions", historyButtonRef.current, { chapterId: activeChapterId })}
             >
               <WhiteIcon name="history" style={{ width: 13, height: 13 }} />
               版本历史
@@ -2146,15 +2580,18 @@ function App() {
           entries={handoffEntries}
           onJumpEnding={(evidence) => jumpToEvidence(evidence, { pushStack: true })}
           onJumpEntry={(evidence) => jumpToEvidence(evidence, { pushStack: true })}
-          onDismiss={() => setHandoffDismissed(true)}
+          onDismiss={() => {
+            setHandoffDismissed(true);
+            setHandoffManualOpen(false);
+          }}
           onContinue={() => void continueWithHandoff()}
           busy={aiBusy}
-          hasModel={Boolean(readModelConfig().apiKey.trim())}
+          hasModel={modelConfigured}
         />
       )}
 
       <ChangePanel
-        open={changePanelOpen && !focusMode && !legacyOpen}
+        open={changePanelOpen && (!focusMode || keepOverlays)}
         report={activeReport}
         chapterLabel={chapterLabel}
         confirmedCount={confirmedCount}
@@ -2278,7 +2715,7 @@ function App() {
           aria-modal="false"
           aria-labelledby="dialog-title"
           ref={panelRef as RefObject<HTMLElement | null>}
-          style={{ left: panelStyle.left, top: panelStyle.top, width: dialogMode === "chapters" || dialogMode === "works" ? 340 : 358, maxHeight: panelStyle.maxHeight }}
+          style={{ left: panelStyle.left, top: panelStyle.top, width: dialogMode === "chapters" ? 340 : dialogMode === "works" ? 360 : 358, maxHeight: panelStyle.maxHeight }}
         >
           {renderPanelContent()}
         </section>
@@ -2290,13 +2727,127 @@ function App() {
         </div>
       )}
 
-      {legacyOpen && (
-        <div className="legacy-overlay">
-          <Suspense fallback={<div className="legacy-loading">正在打开完整工作台…</div>}>
-            <LegacyApp />
-          </Suspense>
-          <button className="legacy-exit glass" onClick={closeLegacy}>
-            返回纯白写作
+      <MoreMenu
+        open={moreOpen}
+        quiet={deckCollapsed}
+        buttonRef={moreButtonRef}
+        onToggle={toggleMoreMenu}
+        onSelect={handleMoreAction}
+        onFocusHoldChange={setMoreFocusHold}
+      />
+
+      {workbenchModal === "export" && activeProject && (() => {
+        const targetProject = projects.find((item) => item.id === exportTargetProjectId) || activeProject;
+        const targetIsActive = targetProject.id === activeProjectId;
+        const storedDrafts = targetIsActive ? null : readWhiteDrafts(targetProject.id);
+        const targetSaved = targetIsActive ? [] : readSavedChapters(targetProject.id);
+        const targetDrafts: Record<number, string> = {};
+        for (const chapter of targetProject.chapters) {
+          targetDrafts[chapter.id] = targetIsActive
+            ? drafts[chapter.id] ?? ""
+            : storedDrafts?.[String(chapter.id)] ??
+              targetSaved.find((item) => item.id === chapter.id)?.content ??
+              "";
+        }
+        const targetNotes = targetIsActive ? notes : readWhiteNotes(targetProject.id);
+        const pos = readWritingPosition(targetProject.id);
+        const initialChapter =
+          targetIsActive
+            ? activeChapterId
+            : pos && targetProject.chapters.some((chapter) => chapter.id === pos.chapterId)
+              ? pos.chapterId
+              : targetProject.chapters[0]?.id ?? 0;
+        return (
+          <ExportModal
+            project={targetProject}
+            drafts={targetDrafts}
+            notes={targetNotes}
+            initialChapterId={initialChapter}
+            onClose={() => closeWorkbench(true)}
+          />
+        );
+      })()}
+
+      {workbenchModal === "versions" && activeProject && (
+        <VersionsModal
+          project={activeProject}
+          initialChapterId={versionsInitialChapter || activeChapterId}
+          drafts={drafts}
+          onReplaceDraft={replaceDraftContent}
+          onUndoPendingChange={(undo) => {
+            setVersionUndo(undo);
+            versionUndoRef.current = undo;
+          }}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {workbenchModal === "sessions" && activeProject && activeSession && (
+        <SessionsModal
+          project={activeProject}
+          activeChapterId={activeChapterId}
+          drafts={drafts}
+          session={activeSession}
+          onSessionChanged={(session) => {
+            setActiveSession(session);
+            activeSessionRef.current = session;
+          }}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {workbenchModal === "characters" && activeProject && (
+        <CharactersDrawer
+          project={activeProject}
+          characters={characters}
+          storylines={storylines}
+          conflicts={characterConflicts}
+          onSave={updateCharactersState}
+          onClearConflicts={() => {
+            setCharacterConflicts([]);
+            clearCharacterConflicts(activeProject.id);
+          }}
+          onJumpChapter={jumpToChapterIndex}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {workbenchModal === "storylines" && activeProject && (
+        <StorylinesDrawer
+          project={activeProject}
+          storylines={storylines}
+          characters={characters}
+          conflicts={storylineConflicts}
+          currentChapterIndex={Math.max(0, activeIndex)}
+          onSave={updateStorylinesState}
+          onClearConflicts={() => {
+            setStorylineConflicts([]);
+            clearStorylineConflicts(activeProject.id);
+          }}
+          onJumpChapter={jumpToChapterIndex}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {workbenchModal === "settings" && activeProject && (
+        <SettingsModal
+          project={activeProject}
+          settings={workSettings}
+          onSettingsChange={updateWorkSettings}
+          onModelChanged={refreshModelConfigured}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {undoToast && !focusMode && (
+        <div className="wb-toast toast" role="status" aria-live="polite">
+          <span>已恢复版本，当前正文已替换。</span>
+          <button
+            className="toast-action"
+            type="button"
+            onClick={() => applyVersionUndo(undoToast)}
+          >
+            撤销
           </button>
         </div>
       )}
