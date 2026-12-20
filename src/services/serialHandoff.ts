@@ -37,10 +37,14 @@ export function restoreWritingPosition(projectId: string, chapters: Chapter[], c
   const text = chapterText(saved.chapterId);
   const offset = Math.max(0, Math.min(text.length, cursorOffset));
   const next = text.charCodeAt(offset);
+  const safeOffset = next >= 0xdc00 && next <= 0xdfff && offset > 0 ? offset - 1 : offset;
+  const hasRange = Number.isFinite(saved.selectionEnd) && saved.selectionEnd !== saved.cursorOffset;
+  const endOffset = hasRange ? Math.max(0, Math.min(text.length, Math.trunc(saved.selectionEnd as number))) : safeOffset;
   return {
     chapterId: saved.chapterId,
-    cursorOffset: next >= 0xdc00 && next <= 0xdfff && offset > 0 ? offset - 1 : offset,
+    cursorOffset: safeOffset,
     scrollTop: Math.max(0, Math.min(Number.isNaN(maxScrollTop) ? Infinity : maxScrollTop, scrollTop)),
+    ...(hasRange ? { selectionEnd: Math.max(safeOffset, endOffset) } : {}),
   };
 }
 
@@ -121,16 +125,73 @@ function touchesChange(candidate: InboxCandidate, report: SaveReport) {
   return report.textChanges.some((change) => overlaps(candidate.before, change.before) || overlaps(candidate.after, change.after));
 }
 
-export function analyzeSaveReport(projectId: string, previous: SavedChapter | undefined, current: SavedChapter, config: ModelConfig, charter?: CreativeCharter): Promise<void> {
+export type ChangeExtractionInput = {
+  projectId: string;
+  previous?: SavedChapter;
+  current: SavedChapter;
+  facts: ReturnType<typeof confirmedStoryFacts>;
+  openForeshadowing: string[];
+  config: ModelConfig;
+  charter?: CreativeCharter;
+};
+
+export type ChapterChangeExtractor = (input: ChangeExtractionInput) => Promise<InboxCandidate[]>;
+
+/**
+ * Deterministic local extractor used as a demonstrable fallback when no model is configured.
+ * It is derived from the actual saved-text diff and never pretends to be a model call.
+ */
+export function extractLocalChangeCandidates(previous: SavedChapter | undefined, current: SavedChapter): InboxCandidate[] {
+  const textChanges = diffSavedText(previous, current);
+  const candidates: InboxCandidate[] = [];
+  for (const change of textChanges.slice(0, 5)) {
+    const source = change.after ?? change.before;
+    if (!source) continue;
+    const excerpt = source.excerpt.slice(0, 72).trim();
+    if (!excerpt) continue;
+    const compact = excerpt.replace(/\s+/g, " ");
+    const action = change.kind === "added" ? "新增" : change.kind === "deleted" ? "删去" : "修改";
+    const subject = `${action}：${Array.from(compact).slice(0, 12).join("")}`;
+    const detail = `正文${action}片段：「${compact}」`;
+    const shortened = { ...source, excerpt };
+    candidates.push({
+      kind: change.kind === "added" ? "fact-added" : "state-changed",
+      memoryKind: "timeline",
+      subject,
+      detail,
+      ...(change.before ? { before: change.before } : {}),
+      ...(change.after ? { after: shortened } : {}),
+    });
+  }
+  return candidates;
+}
+
+export function defaultChapterChangeExtractor(input: ChangeExtractionInput): Promise<InboxCandidate[]> {
+  if (input.config.apiKey.trim()) {
+    return analyzeChapterChange(input.config, input.current, input.previous, input.facts, input.openForeshadowing, input.charter);
+  }
+  return Promise.resolve(extractLocalChangeCandidates(input.previous, input.current));
+}
+
+export function analyzeSaveReport(
+  projectId: string,
+  previous: SavedChapter | undefined,
+  current: SavedChapter,
+  config: ModelConfig,
+  charter?: CreativeCharter,
+  extractor: ChapterChangeExtractor = defaultChapterChangeExtractor,
+  extractorKind?: SaveReport["extractor"],
+): Promise<void> {
   const id = reportKey(current);
   const key = jobKey(projectId, id);
   const running = activeAnalyses.get(key);
   if (running) return running;
   const report = stateFor(projectId).reports.find((item) => item.id === id);
-  if (!config.apiKey.trim() || !report?.textChanges.length || report.analysis === "complete") return Promise.resolve();
+  if (!report || report.analysis === "complete") return Promise.resolve();
   if ((previous && previous.id !== current.id) || previous?.savedAt !== report.previousSavedAt) {
     return Promise.reject(new Error("Analysis requires the original pair of saved versions"));
   }
+  const resolvedKind = extractorKind ?? (config.apiKey.trim() ? "model" : "local-demo");
   const update = (analysis: SaveReport["analysis"], candidates: InboxCandidate[] = []) => {
     const state = stateFor(projectId);
     const changes = new Map<string, InboxChange>();
@@ -142,16 +203,27 @@ export function analyzeSaveReport(projectId: string, previous: SavedChapter | un
       if (!changes.has(changeId)) changes.set(changeId, { ...change, id: changeId, status: "pending" });
     }
     state.reports = state.reports.map((item) => item.id === id
-      ? { ...item, analysis, changes: analysis === "complete" ? [...changes.values()] : item.changes }
+      ? { ...item, analysis, changes: analysis === "complete" ? (report.textChanges.length ? [...changes.values()] : []) : item.changes, ...(analysis === "complete" ? { extractor: resolvedKind } : {}) }
       : item);
     return saveSerialHandoff(projectId, state);
   };
   const task = Promise.resolve().then(async () => {
+    if (!report.textChanges.length) {
+      await update("complete", []);
+      return;
+    }
     await update("pending");
     let changes: InboxCandidate[];
     try {
-      changes = await analyzeChapterChange(config, current, previous, confirmedStoryFacts(projectId),
-        stateFor(projectId).foreshadowing.filter((item) => item.status === "open").map((item) => item.title), charter);
+      changes = await extractor({
+        projectId,
+        previous,
+        current,
+        facts: confirmedStoryFacts(projectId),
+        openForeshadowing: stateFor(projectId).foreshadowing.filter((item) => item.status === "open").map((item) => item.title),
+        config,
+        charter,
+      });
     } catch {
       await update("failed");
       return;

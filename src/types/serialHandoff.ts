@@ -4,6 +4,8 @@ export type WritingPosition = {
   chapterId: number;
   cursorOffset: number;
   scrollTop: number;
+  /** Optional end of a range selection; omitted for a collapsed caret. */
+  selectionEnd?: number;
 };
 
 export type VersionEvidence = StoryEvidence & {
@@ -43,6 +45,8 @@ export type SaveReport = {
   textChanges: TextChange[];
   analysis: "not-run" | "pending" | "complete" | "failed";
   changes: InboxChange[];
+  /** Which extractor produced the change candidates; older reports omit this field. */
+  extractor?: "model" | "local-demo" | "custom";
 };
 
 export type ConfirmedFact = Omit<StoryMemory, "status" | "evidence"> & {
