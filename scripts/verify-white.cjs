@@ -308,6 +308,20 @@ async function main() {
   }
   const sourceHits = scanSource();
   check("源码静态扫描无调色/多主题残留", sourceHits.length === 0, sourceHits.join(" | "));
+  const modelConfigSrc = fs.readFileSync(path.join(ROOT, "src/services/modelConfig.ts"), "utf8");
+  const keychainSrc = fs.readFileSync(path.join(ROOT, "src/services/keychain.ts"), "utf8");
+  const probeRust = fs.readFileSync(path.join(ROOT, "src-tauri/src/model_probe.rs"), "utf8");
+  const keychainRust = fs.readFileSync(path.join(ROOT, "src-tauri/src/keychain.rs"), "utf8");
+  const contractOk =
+    modelConfigSrc.includes('invoke<{ ok: boolean; status: number; message: string }>("test_model_connection"') &&
+    modelConfigSrc.includes("provider,") && modelConfigSrc.includes("baseUrl: url,") && modelConfigSrc.includes("apiKey: key,") &&
+    probeRust.includes("pub fn test_model_connection(") && probeRust.includes("provider: String") && probeRust.includes("base_url: String") && probeRust.includes("api_key: String") &&
+    keychainSrc.includes('invoke<KeyStatus>("save_model_api_key", { apiKey: value })') &&
+    keychainSrc.includes('invoke<string | null>("read_model_api_key")') &&
+    keychainSrc.includes('invoke<KeyStatus>("model_api_key_status")');
+  const keychainOk = keychainSrc.includes('invoke<KeyStatus>("save_model_api_key", { apiKey: value })') && keychainRust.includes("pub fn save_model_api_key(api_key: String)") && keychainRust.includes("pub fn read_model_api_key()") && keychainRust.includes("pub fn model_api_key_status()") && keychainRust.includes("pub fn delete_model_api_key()");
+  check("Keychain invoke 命令名与 Rust 签名一致", keychainOk, "");
+  check("Tauri invoke 参数与 Rust 命令签名一致（camelCase ↔ snake_case）", contractOk, JSON.stringify({ modelInvoke: modelConfigSrc.includes("baseUrl: url"), rustArgs: probeRust.includes("base_url: String"), keychain: keychainSrc.includes("save_model_api_key") && keychainRust.includes("api_key: String") }));
   const distDir = path.join(ROOT, "dist", "assets");
   const distForbidden = /完整工作台|工作组|关系图|网络搜索|章节树|LegacyApp|CreativeWorkshop|RelationshipGraph|WorkspaceView|LibraryView|data-theme|inkstone-mac-palette/g;
   const distHits = [];
@@ -1145,7 +1159,7 @@ async function main() {
       items: Array.from(document.querySelectorAll("#more-menu .menu-item")).map((el) => el.innerText.replace(/\\n/g, " | ")),
       focused: document.activeElement?.classList.contains("menu-item"),
     }))()`);
-    check("⌘/ 打开「更多」菜单：三组七项与快捷键提示齐全", moreMenuInfo.expanded === "true" && moreMenuInfo.groups.join(",") === "作品,工作台,设置" && moreMenuInfo.items.length === 7 && moreMenuInfo.items[0].includes("导出 Markdown…") && moreMenuInfo.items[0].includes("⌘⇧X") && moreMenuInfo.items[6].includes("设置…") && moreMenuInfo.items[6].includes("⌘,") && moreMenuInfo.focused, JSON.stringify(moreMenuInfo));
+    check("⌘/ 打开「更多」菜单：三组八项（含新建作品…）与快捷键提示齐全", moreMenuInfo.expanded === "true" && moreMenuInfo.groups.join(",") === "作品,工作台,设置" && moreMenuInfo.items.length === 8 && moreMenuInfo.items[0].includes("导出 Markdown…") && moreMenuInfo.items[0].includes("⌘⇧X") && moreMenuInfo.items.some((item) => item.includes("新建作品…")) && moreMenuInfo.items[7].includes("设置…") && moreMenuInfo.items[7].includes("⌘,") && moreMenuInfo.focused, JSON.stringify(moreMenuInfo));
     await cdp.key("ArrowDown", "ArrowDown", 0, 40);
     const secondItemFocused = await ev(`document.activeElement?.dataset?.ux === "menu-import"`);
     await cdp.key("End", "End", 0, 35);
@@ -1193,9 +1207,20 @@ async function main() {
     const settingsInfo = await ev(`(() => {
       const modal = document.querySelector("dialog.modal.mode-settings");
       const stored = JSON.parse(localStorage.getItem("inkstone.model-config") || "{}");
+      const rect = modal.getBoundingClientRect();
+      const body = modal.querySelector(".modal-body");
+      const fields = ["#model-provider", "#model-name", "#model-url", "#model-key", "#model-test-btn", "#model-save-btn"].map((sel) => {
+        const r = modal.querySelector(sel)?.getBoundingClientRect();
+        return r ? { sel, top: r.top, bottom: r.bottom, left: r.left, right: r.right, visible: r.width > 0 && r.height > 0 && r.bottom <= window.innerHeight && r.top >= 0 && r.right <= window.innerWidth && r.left >= 0 } : { sel, visible: false };
+      });
       return {
         title: modal.querySelector("#modal-title")?.textContent,
         initialFocus: document.activeElement?.id === "model-provider",
+        rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+        bodyClientHeight: body?.clientHeight,
+        bodyScrollHeight: body?.scrollHeight,
+        bodyOverflowY: body ? getComputedStyle(body).overflowY : "",
+        fields,
         providerOptions: Array.from(modal.querySelectorAll("#model-provider option")).map((o) => [o.value, o.textContent]),
         provider: modal.querySelector("#model-provider").value,
         model: modal.querySelector("#model-name").value,
@@ -1209,7 +1234,22 @@ async function main() {
         switches: Array.from(modal.querySelectorAll('[role="switch"]')).map((el) => ({ label: el.getAttribute("aria-label"), checked: el.getAttribute("aria-checked") })),
       };
     })()`);
-    check("设置浮层：全局模型配置字段、无主题/外观区、无明文 Key", settingsInfo.title === "设置" && settingsInfo.initialFocus && settingsInfo.providerOptions.length === 4 && settingsInfo.providerOptions[0][1] === "OpenAI 兼容" && settingsInfo.provider === "openai-compatible" && settingsInfo.model === "white-test-model" && !settingsInfo.hasThemeSection && !settingsInfo.storedKey && !settingsInfo.storedRawHasLegacyKey, JSON.stringify(settingsInfo));
+    check("设置浮层：全局模型配置字段、无主题/外观区、无明文 Key", settingsInfo.title === "设置" && settingsInfo.initialFocus && settingsInfo.providerOptions.length === 4 && settingsInfo.providerOptions[0][1] === "OpenAI 兼容" && settingsInfo.provider === "openai-compatible" && settingsInfo.model === "white-test-model" && !settingsInfo.hasThemeSection && !settingsInfo.storedKey && !settingsInfo.storedRawHasLegacyKey, JSON.stringify({ title: settingsInfo.title, initialFocus: settingsInfo.initialFocus, provider: settingsInfo.provider, model: settingsInfo.model }));
+    check("设置弹窗布局修复：弹窗内容区有正常高度、四字段与操作按钮均在视口内可见", settingsInfo.rect.height > 420 && settingsInfo.rect.top >= 0 && settingsInfo.rect.bottom <= 900 && settingsInfo.bodyClientHeight > 260 && settingsInfo.bodyOverflowY === "auto" && settingsInfo.fields.every((field) => field.visible), JSON.stringify({ rect: settingsInfo.rect, bodyClientHeight: settingsInfo.bodyClientHeight, bodyScrollHeight: settingsInfo.bodyScrollHeight, fields: settingsInfo.fields }));
+    // four fields interactive: provider select + real typing in model/baseUrl/key
+    await setSelectValue("#model-provider", "deepseek");
+    const providerChanged = await ev(`document.querySelector("#model-provider").value`);
+    await setSelectValue("#model-provider", "openai-compatible");
+    await ev(`(() => { const el = document.querySelector("#model-name"); el.focus(); el.select(); })()`);
+    await cdp.send("Input.insertText", { text: "typed-model-name" });
+    await wait(80);
+    const typedModel = await ev(`document.querySelector("#model-name").value`);
+    await setInputValue("#model-name", "white-test-model");
+    await ev(`(() => { const el = document.querySelector("#model-url"); el.focus(); el.select(); })()`);
+    await cdp.send("Input.insertText", { text: "http://127.0.0.1:4199/test-model" });
+    await wait(80);
+    const typedUrl = await ev(`document.querySelector("#model-url").value`);
+    check("设置四字段可正常选择与真实键入（Provider/模型名/服务地址）", providerChanged === "deepseek" && typedModel === "typed-model-name" && typedUrl === "http://127.0.0.1:4199/test-model", JSON.stringify({ providerChanged, typedModel, typedUrl }));
     check("设置浮层 API Key 掩码与钥匙串状态提示", settingsInfo.keyType === "password" && settingsInfo.keyValue === "" && settingsInfo.keyPlaceholder.includes("系统钥匙串") && settingsInfo.switches.length === 3 && settingsInfo.switches.every((item) => item.checked === "true"), JSON.stringify(settingsInfo.switches));
     // show/hide key toggle
     await setInputValue("#model-key", "sk-ui-secret");
@@ -1263,6 +1303,29 @@ async function main() {
     await cdp.key("Escape", "Escape", 0, 27);
     await wait(250);
     check("Esc 关闭设置并归还焦点到「更多」按钮", await ev(`!document.querySelector("dialog.modal.mode-settings[open]") && document.activeElement?.id === "more-btn"`));
+    // reopen settings by mouse to verify saved model config echo & writing switch state
+    await ev(`document.querySelector("#more-btn").click()`);
+    await waitFor(`!document.querySelector("#more-menu")?.hidden`, 2000, "more reopen settings");
+    await clickSelector('#more-menu [data-ux="menu-settings"]');
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-settings[open]"))`, 3000, "settings reopen echo");
+    await wait(160);
+    const settingsReopen = await ev(`(() => {
+      const modal = document.querySelector("dialog.modal.mode-settings");
+      const rect = modal.getBoundingClientRect();
+      return {
+        initialFocus: document.activeElement?.id === "model-provider",
+        provider: modal.querySelector("#model-provider").value,
+        model: modal.querySelector("#model-name").value,
+        baseUrl: modal.querySelector("#model-url").value,
+        keyValue: modal.querySelector("#model-key").value,
+        keyPlaceholder: modal.querySelector("#model-key").placeholder,
+        switches: Array.from(modal.querySelectorAll('[role="switch"]')).map((el) => el.getAttribute("aria-checked")),
+        height: rect.height,
+      };
+    })()`);
+    check("关闭重开设置：已存 Provider/模型名/服务地址回显，Key 仍为掩码提示，写作开关状态保持", settingsReopen.initialFocus && settingsReopen.provider === "openai-compatible" && settingsReopen.model === "white-test-model" && settingsReopen.baseUrl === "http://127.0.0.1:4199/test-model" && settingsReopen.keyValue === "" && settingsReopen.keyPlaceholder.includes("已保存在系统钥匙串") && settingsReopen.switches.join(",") === "false,false,false" && settingsReopen.height > 420, JSON.stringify(settingsReopen));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(220);
 
     // auto-save off: idle typing does not persist/trigger extraction; manual ⌘S does
     const savedBeforeIdle = await ev(`(() => { const list = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]"); return list.find((c) => c.id === 4)?.content || ""; })()`);
@@ -1817,6 +1880,7 @@ async function main() {
         rows: panel.querySelectorAll(".work-row").length,
         moreButtons: panel.querySelectorAll(".work-more").length,
         newBtn: panel.querySelector('[data-ux="new-work-toggle"]')?.textContent.trim(),
+        newBtnPrimary: panel.querySelector('[data-ux="new-work-toggle"]')?.classList.contains("btn-primary"),
         dropText: panel.querySelector("#import-drop")?.innerText.replace(/\\n/g, " "),
         accept: file?.getAttribute("accept"),
         sample: panel.querySelector('[data-ux="import-sample"]')?.textContent,
@@ -1824,7 +1888,7 @@ async function main() {
         hasLegacy: panel.innerText.includes("完整工作台"),
       };
     })()`);
-    check("作品面板：作品行「…」、新建作品、导入虚线区（接受 txt/md/doc/docx）、示例稿件，无「完整工作台」", worksPanelInitial.title === "作品" && worksPanelInitial.rows === 2 && worksPanelInitial.moreButtons === 2 && worksPanelInitial.newBtn.includes("新建作品") && worksPanelInitial.dropText.includes("导入作品") && worksPanelInitial.dropText.includes("20 MB") && worksPanelInitial.accept === ".txt,.md,.doc,.docx" && worksPanelInitial.sample === "使用示例稿件" && worksPanelInitial.note.includes("每部作品各自保留人物、故事线、版本与设置") && !worksPanelInitial.hasLegacy, JSON.stringify(worksPanelInitial));
+    check("作品面板：作品行「…」、新建作品、导入虚线区（接受 txt/md/doc/docx）、示例稿件，无「完整工作台」", worksPanelInitial.title === "作品" && worksPanelInitial.rows === 2 && worksPanelInitial.moreButtons === 2 && worksPanelInitial.newBtn.includes("新建作品") && worksPanelInitial.newBtnPrimary && worksPanelInitial.dropText.includes("导入作品") && worksPanelInitial.dropText.includes("20 MB") && worksPanelInitial.accept === ".txt,.md,.doc,.docx" && worksPanelInitial.sample === "使用示例稿件" && worksPanelInitial.note.includes("每部作品各自保留人物、故事线、版本与设置") && !worksPanelInitial.hasLegacy, JSON.stringify(worksPanelInitial));
     // new work validation
     await ev(`document.querySelector('[data-ux="new-work-toggle"]').click()`);
     await waitFor(`Boolean(document.querySelector("#new-work-title"))`, 2000, "new work input");
@@ -2144,6 +2208,274 @@ async function main() {
     check("模型配置全局共享：切换作品后设置面板展示同一份配置", globalModel.work === "天台借书处" && globalModel.provider === "openai-compatible" && globalModel.model === "white-test-model" && globalModel.baseUrl === "http://127.0.0.1:4199/test-model", JSON.stringify(globalModel));
 
     check("重开后人物手改、故事线状态/新增、会话记录仍可见", charAfterReload?.includes("主角·作者改") && charAfterReload.includes("作者亲自改写的夏闻简介") && storyAfterReload.hasNew && storyAfterReload.cardStatus?.includes("已回收") && storyAfterReload.summary.includes("共 5 条故事线") && sessionsAfterReload.rows >= 6, JSON.stringify({ charAfterReload: charAfterReload?.slice(0, 60), storyAfterReload, sessionsAfterReload }));
+
+    // ------------------------------------------------------------------
+    // 27. Editable chapter title (click/keyboard, enter/blur/esc, IME, empty, compact, sync)
+    // ------------------------------------------------------------------
+    await ev(`document.querySelectorAll(".segment")[3].click()`);
+    await wait(350);
+    const originalTitle = await ev(`document.querySelector("#chapter-name").textContent`);
+    await clickSelector("#chapter-name");
+    await wait(120);
+    const titleEditStart = await ev(`(() => { const input = document.querySelector("input#chapter-name"); return { input: Boolean(input), focused: document.activeElement === input, selected: input && input.selectionStart === 0 && input.selectionEnd === input.value.length, value: input?.value, cls: input?.className }; })()`);
+    check("点击大标题进入内联编辑：自动聚焦并全选原标题", titleEditStart.input && titleEditStart.focused && titleEditStart.selected && titleEditStart.value === originalTitle && titleEditStart.cls.includes("chapter-title-input"), JSON.stringify(titleEditStart));
+    const renamedTitle = "有人代签·改";
+    await setInputValue("#chapter-name", renamedTitle);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(200);
+    const titleRenamed = await ev(`(() => {
+      const projects = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const project = projects.find((p) => p.id === "last-elevator");
+      const chapter = project.chapters.find((c) => c.id === 4);
+      const saved = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.saved-chapters") || "[]").find((c) => c.id === 4);
+      const versions = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.4.history") || "[]");
+      return {
+        h1: document.querySelector("#chapter-name")?.textContent,
+        storageTitle: chapter?.title,
+        savedTitle: saved?.title,
+        allVersionsRenamed: versions.length > 0 && versions.every((v) => v.title === ${JSON.stringify(renamedTitle)}),
+        segmentText: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "),
+        segmentAria: document.querySelector('.segment[aria-current="true"]')?.getAttribute("aria-label"),
+        editorFocused: document.activeElement?.id === "writer",
+      };
+    })()`);
+    check("标题 Enter 保存：Chapter.title / SavedChapter.title / 版本记录同步，底栏与正文即时更新", titleRenamed.h1 === renamedTitle && titleRenamed.storageTitle === renamedTitle && titleRenamed.savedTitle === renamedTitle && titleRenamed.allVersionsRenamed && titleRenamed.segmentText.includes(renamedTitle) && titleRenamed.segmentAria.includes(renamedTitle) && titleRenamed.editorFocused, JSON.stringify(titleRenamed));
+    // directory, version history option, works row sync
+    await clickSelector('[data-action="chapters"]');
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters title sync");
+    const dirTitle = await ev(`document.querySelectorAll(".panel-dialog .result")[3]?.innerText.replace(/\\n/g, " ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    await clickSelector(".history-link");
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "versions title sync");
+    const versionChapterLabel = await ev(`document.querySelector('#ver-chapter option[value="4"]')?.textContent`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    await ev(`document.querySelector(".work").click()`);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works"))`, 2000, "works title sync");
+    const worksRowTitle = await ev(`document.querySelector('[data-work="last-elevator"]')?.innerText.replace(/\\n/g, " ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    check("新标题同步到章节目录、版本历史章节下拉与作品进度", dirTitle?.includes(renamedTitle) && versionChapterLabel?.includes(renamedTitle) && worksRowTitle?.includes(renamedTitle), JSON.stringify({ dirTitle, versionChapterLabel, worksRowTitle }));
+    // Esc cancel
+    await clickSelector("#chapter-name");
+    await wait(100);
+    await setInputValue("#chapter-name", "不应保存的标题");
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    const titleCancelled = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, editing: document.querySelector("input#chapter-name") !== null, focus: document.activeElement?.id === "chapter-name", storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
+    check("标题编辑 Esc 取消：恢复原标题并归还标题焦点", titleCancelled.h1 === renamedTitle && !titleCancelled.editing && titleCancelled.focus && titleCancelled.storage === renamedTitle, JSON.stringify(titleCancelled));
+    // blur saves
+    await clickSelector("#chapter-name");
+    await wait(100);
+    await setInputValue("#chapter-name", "失焦标题");
+    await ev(`document.querySelector("#writer").focus()`);
+    await wait(200);
+    const titleBlur = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
+    check("标题编辑失焦保存", titleBlur.h1 === "失焦标题" && titleBlur.storage === "失焦标题", JSON.stringify(titleBlur));
+    // empty title rejected
+    await clickSelector("#chapter-name");
+    await wait(100);
+    await setInputValue("#chapter-name", "   ");
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(180);
+    const titleEmpty = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, notice: document.querySelector(".w-toast")?.textContent, storage: JSON.parse(localStorage.getItem("inkstone.projects") || "[]").find((p) => p.id === "last-elevator").chapters.find((c) => c.id === 4)?.title }))()`);
+    check("空标题处理：拒绝保存并保留原标题与提示", titleEmpty.h1 === "失焦标题" && titleEmpty.storage === "失焦标题" && titleEmpty.notice?.includes("章节标题不能为空"), JSON.stringify(titleEmpty));
+    // IME composition Enter must not submit; composition end then Enter commits
+    await clickSelector("#chapter-name");
+    await wait(100);
+    await ev(`document.querySelector("input#chapter-name").dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))`);
+    await setInputValue("#chapter-name", "组合输入标题");
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(100);
+    const composingTitle = await ev(`(() => ({ stillEditing: Boolean(document.querySelector("input#chapter-name")), value: document.querySelector("input#chapter-name")?.value, h1: document.querySelector("h1#chapter-name")?.textContent }))()`);
+    await ev(`(() => { const input = document.querySelector("input#chapter-name"); input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "组合输入标题" })); })()`);
+    await wait(80);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(180);
+    const composedTitle = await ev(`document.querySelector("#chapter-name")?.textContent`);
+    check("标题编辑输入法组合期 Enter 不提交，组合结束后 Enter 保存", composingTitle.stillEditing && composingTitle.value === "组合输入标题" && !composingTitle.h1 && composedTitle === "组合输入标题", JSON.stringify({ composingTitle, composedTitle }));
+    // keyboard edit + compact scroll retains focus/value
+    await ev(`document.querySelector("#chapter-name").focus()`);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(120);
+    await setInputValue("#chapter-name", "滚动编辑标题");
+    await ev(`(() => { const v = document.querySelector("#viewport"); v.scrollTop = 200; v.dispatchEvent(new Event("scroll")); })()`);
+    await wait(220);
+    const compactEditing = await ev(`(() => { const input = document.querySelector("input#chapter-name"); return { exists: Boolean(input), focused: document.activeElement === input, value: input?.value, compact: input?.classList.contains("is-compact"), scroll: document.querySelector("#viewport").scrollTop }; })()`);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(200);
+    const compactAfterEdit = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, compact: document.querySelector("#chapter-name")?.classList.contains("is-compact") }))()`);
+    await ev(`(() => { const v = document.querySelector("#viewport"); v.scrollTop = 0; v.dispatchEvent(new Event("scroll")); })()`);
+    await wait(180);
+    const compactResetTitle = await ev(`document.querySelector("#chapter-name")?.classList.contains("is-compact")`);
+    check("键盘编辑标题且滚动收拢：保持焦点/内容不丢，标题紧凑样式与切回顶部正常", compactEditing.exists && compactEditing.focused && compactEditing.value === "滚动编辑标题" && compactEditing.compact && compactEditing.scroll > 100 && compactAfterEdit.h1 === "滚动编辑标题" && compactAfterEdit.compact && !compactResetTitle, JSON.stringify({ compactEditing, compactAfterEdit, compactResetTitle }));
+    // reload persistence of renamed title
+    await reload();
+    await wait(250);
+    const titleAfterReload = await ev(`(() => ({ h1: document.querySelector("#chapter-name")?.textContent, segment: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "), options: Array.from(document.querySelectorAll("#ver-chapter option")).length }))()`);
+    check("重开后保留新章节标题并同步底栏", titleAfterReload.h1 === "滚动编辑标题" && titleAfterReload.segment.includes("滚动编辑标题"), JSON.stringify(titleAfterReload));
+
+    // ------------------------------------------------------------------
+    // 28. New chapter: deck add + directory add, keyboard access, undo, persistence
+    // ------------------------------------------------------------------
+    await selectEditor(12, 18);
+    await ev(`(() => { const v = document.querySelector("#viewport"); v.scrollTop = 120; v.dispatchEvent(new Event("scroll")); document.dispatchEvent(new Event("selectionchange")); })()`);
+    await wait(200);
+    await cdp.combo(true, true, false, "ArrowDown", "ArrowDown", 40);
+    await wait(120);
+    await cdp.key("End", "End", 0, 35);
+    await wait(80);
+    await cdp.key("ArrowRight", "ArrowRight", 0, 39);
+    await wait(100);
+    const addFocused = await ev(`document.activeElement?.classList.contains("add-chapter-btn")`);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(400);
+    const newChapterState = await ev(`(() => {
+      const projects = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const project = projects.find((p) => p.id === "last-elevator");
+      const chapter = project.chapters[project.chapters.length - 1];
+      const drafts = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-drafts") || "{}");
+      const history = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.chapter.7.history") || "[]");
+      const agg = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.version-history") || "{}");
+      return {
+        toast: document.querySelector(".wb-toast")?.textContent,
+        segments: document.querySelectorAll(".segment").length,
+        currentSegment: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "),
+        meta: document.querySelector(".meta")?.textContent.trim(),
+        h1: document.querySelector("#chapter-name")?.textContent,
+        writer: document.querySelector("#writer")?.value,
+        count: document.querySelector("#chapter-count")?.textContent,
+        location: document.querySelector("#location")?.textContent,
+        chapter,
+        chapterCount: project.chapters.length,
+        draft: drafts["7"],
+        hasDraftKey: Object.prototype.hasOwnProperty.call(drafts, "7"),
+        history,
+        agg7: agg["7"],
+        addBtn: Boolean(document.querySelector(".add-chapter-btn")),
+        focusEditor: document.activeElement?.id === "writer",
+      };
+    })()`);
+    check("底栏「＋」键盘可达并创建第 7 章：id 递增/未命名章节/0 字/draft/清空正文/切换到新章", addFocused && newChapterState.chapterCount === 7 && newChapterState.chapter?.id === 7 && newChapterState.chapter.title === "未命名章节" && newChapterState.chapter.words === "0" && newChapterState.chapter.status === "draft" && newChapterState.segments === 7 && newChapterState.currentSegment.includes("07") && newChapterState.currentSegment.includes("未命名章节") && newChapterState.meta === "第 7 章" && newChapterState.h1 === "未命名章节" && newChapterState.writer === "" && newChapterState.count === "0 字" && newChapterState.location === "0%" && newChapterState.addBtn && newChapterState.focusEditor, JSON.stringify(newChapterState));
+    check("新章写入草稿与「新章初稿」版本记录并生成本地撤销提示", newChapterState.hasDraftKey && newChapterState.draft === "" && newChapterState.history.length === 1 && newChapterState.history[0]?.summary === "新章初稿" && newChapterState.agg7?.length === 1 && newChapterState.toast?.includes("已新建第 7 章") && newChapterState.toast.includes("撤销"), JSON.stringify({ draft: newChapterState.draft, history: newChapterState.history.map((v) => v.summary), agg: newChapterState.agg7?.length, toast: newChapterState.toast }));
+    // directory panel has add entry and lists 7 chapters; version modal shows initial snapshot
+    await clickSelector('[data-action="chapters"]');
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters after add");
+    const dirAfterAdd = await ev(`(() => ({ results: document.querySelectorAll(".panel-dialog .result").length, addRow: document.querySelector('[data-ux="add-chapter"]')?.textContent.trim() }))()`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    await cdp.combo(true, false, true, "h", "KeyH", 72);
+    await waitFor(`Boolean(document.querySelector("dialog.modal.mode-versions[open]"))`, 3000, "versions new chapter");
+    const newChapterVersion = await ev(`document.querySelector(".ver-item")?.innerText.replace(/\\n/g, " | ")`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(150);
+    check("章节目录新增「＋ 添加章节」入口，新章版本记录可查看", dirAfterAdd.results === 7 && dirAfterAdd.addRow === "添加章节" && newChapterVersion?.includes("新章初稿"), JSON.stringify({ dirAfterAdd, newChapterVersion }));
+    // undo new chapter
+    await ev(`document.querySelector(".wb-toast .toast-action").click()`);
+    await wait(400);
+    const undoChapterState = await ev(`(() => {
+      const projects = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const project = projects.find((p) => p.id === "last-elevator");
+      const drafts = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-drafts") || "{}");
+      const agg = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.version-history") || "{}");
+      const editor = document.querySelector("#writer");
+      return {
+        h1: document.querySelector("#chapter-name")?.textContent,
+        meta: document.querySelector(".meta")?.textContent.trim(),
+        segments: document.querySelectorAll(".segment").length,
+        chapterCount: project.chapters.length,
+        has7: project.chapters.some((c) => c.id === 7),
+        draftHas7: Object.prototype.hasOwnProperty.call(drafts, "7"),
+        historyHas7: localStorage.getItem("inkstone.project.last-elevator.chapter.7.history") !== null,
+        aggHas7: Object.prototype.hasOwnProperty.call(agg, "7"),
+        start: editor.selectionStart,
+        end: editor.selectionEnd,
+        scroll: document.querySelector("#viewport").scrollTop,
+        focusEditor: document.activeElement === editor,
+        toast: Boolean(document.querySelector(".wb-toast")),
+        notice: document.querySelector(".w-toast")?.textContent,
+      };
+    })()`);
+    check("撤销新建章节：回到新建前章节/光标/滚动，移除新章与草稿/版本键无孤儿", undoChapterState.chapterCount === 6 && !undoChapterState.has7 && undoChapterState.segments === 6 && undoChapterState.h1 === "滚动编辑标题" && undoChapterState.meta === "第 4 章" && !undoChapterState.draftHas7 && !undoChapterState.historyHas7 && !undoChapterState.aggHas7 && undoChapterState.start === 12 && undoChapterState.end === 18 && Math.abs(undoChapterState.scroll - 120) <= 2 && undoChapterState.focusEditor && !undoChapterState.toast && undoChapterState.notice?.includes("已撤销新建章节"), JSON.stringify(undoChapterState));
+    // create again via chapter directory add button, rename & type, verify undo disappears, persist reload
+    await clickSelector('[data-action="chapters"]');
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters add entry");
+    await clickSelector('[data-ux="add-chapter"]');
+    await wait(400);
+    const secondAdd = await ev(`(() => ({ segments: document.querySelectorAll(".segment").length, current: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "), toast: document.querySelector(".wb-toast")?.textContent }))()`);
+    await clickSelector("#chapter-name");
+    await wait(100);
+    await setInputValue("#chapter-name", "新章标题测试");
+    await cdp.key("Enter", "Enter", 0, 13);
+    await wait(200);
+    const bodyText = "　　新章正文测试段落。";
+    await setEditorValue(bodyText, bodyText.length, bodyText.length);
+    await wait(350);
+    const afterTypingNew = await ev(`(() => {
+      const drafts = JSON.parse(localStorage.getItem("inkstone.project.last-elevator.white-drafts") || "{}");
+      return {
+        h1: document.querySelector("#chapter-name")?.textContent,
+        segment: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "),
+        draft: drafts["7"],
+        toast: Boolean(document.querySelector(".wb-toast")),
+        lockMessage: document.querySelector(".w-toast")?.textContent || "",
+      };
+    })()`);
+    check("章节目录「＋ 添加章节」创建第 7 章；改名并写入正文后撤销入口自动收起（仅未修改可撤销）", secondAdd.segments === 7 && secondAdd.current.includes("07") && secondAdd.toast?.includes("已新建第 7 章") && afterTypingNew.h1 === "新章标题测试" && afterTypingNew.segment.includes("新章标题测试") && afterTypingNew.draft === bodyText && !afterTypingNew.toast, JSON.stringify({ secondAdd, afterTypingNew }));
+    await reload();
+    await wait(300);
+    const newChapterReloaded = await ev(`(() => ({
+      work: document.querySelector("#work-name")?.textContent,
+      h1: document.querySelector("#chapter-name")?.textContent,
+      meta: document.querySelector(".meta")?.textContent.trim(),
+      segments: document.querySelectorAll(".segment").length,
+      current: document.querySelector('.segment[aria-current="true"]')?.innerText.replace(/\\n/g, " "),
+      writer: document.querySelector("#writer")?.value,
+      focusEditor: document.activeElement?.id === "writer",
+    }))()`);
+    await clickSelector('[data-action="chapters"]');
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-chapters"))`, 2000, "chapters after reload");
+    const dirReloaded = await ev(`Array.from(document.querySelectorAll(".panel-dialog .result")).map((el) => el.innerText.replace(/\\n/g, " "))`);
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(120);
+    check("重开作品后新章仍在且当前离线，标题/正文/底栏/目录全部保留", newChapterReloaded.work === "最后一班电梯" && newChapterReloaded.h1 === "新章标题测试" && newChapterReloaded.meta === "第 7 章" && newChapterReloaded.segments === 7 && newChapterReloaded.current.includes("07") && newChapterReloaded.current.includes("新章标题测试") && newChapterReloaded.writer.includes("新章正文测试段落") && newChapterReloaded.focusEditor && dirReloaded.length === 7 && dirReloaded.some((text) => text.includes("新章标题测试")), JSON.stringify({ newChapterReloaded, dirCount: dirReloaded.length }));
+
+    // ------------------------------------------------------------------
+    // 29. New work entry in More menu opens works panel & focuses new work form
+    // ------------------------------------------------------------------
+    await cdp.combo(true, false, false, "/", "Slash", 191);
+    await waitFor(`Boolean(document.querySelector("#more-menu") && !document.querySelector("#more-menu").hidden)`, 3000, "more new work menu");
+    await wait(80);
+    const newWorkMenuItem = await ev(`(() => ({ exists: Boolean(document.querySelector('#more-menu [data-ux="menu-new-work"]')), text: document.querySelector('#more-menu [data-ux="menu-new-work"]')?.textContent.trim() }))()`);
+    await cdp.key("ArrowDown", "ArrowDown", 0, 40);
+    await wait(60);
+    await cdp.key("ArrowDown", "ArrowDown", 0, 40);
+    await wait(80);
+    const newWorkFocused = await ev(`document.activeElement?.dataset?.ux === "menu-new-work"`);
+    await cdp.key("Enter", "Enter", 0, 13);
+    await waitFor(`Boolean(document.querySelector(".panel-dialog.mode-works")) && Boolean(document.querySelector("#new-work-title"))`, 3000, "new work form from more");
+    await wait(150);
+    const newWorkEntryOpen = await ev(`(() => {
+      const input = document.querySelector("#new-work-title");
+      const panel = document.querySelector(".panel-dialog.mode-works");
+      const pr = panel.getBoundingClientRect();
+      const ir = input.getBoundingClientRect();
+      return { focused: document.activeElement === input, inPanel: ir.top >= pr.top && ir.bottom <= pr.bottom, visible: ir.top >= 0 && ir.bottom <= window.innerHeight, form: Boolean(document.querySelector("#new-work-form")) };
+    })()`);
+    check("更多菜单「作品」分组新增「新建作品…」，键盘可达并打开面板聚焦新建表单", newWorkMenuItem.exists && newWorkMenuItem.text === "新建作品…" && newWorkFocused && newWorkEntryOpen.focused && newWorkEntryOpen.inPanel && newWorkEntryOpen.visible && newWorkEntryOpen.form, JSON.stringify({ newWorkMenuItem, newWorkFocused, newWorkEntryOpen }));
+    await setInputValue("#new-work-title", "更多入口新作品");
+    await ev(`document.querySelector("#new-work-form button[type=submit]").click()`);
+    await wait(200);
+    const newWorkCreated = await ev(`(() => {
+      const stored = JSON.parse(localStorage.getItem("inkstone.projects") || "[]");
+      const item = stored.find((p) => p.title === "更多入口新作品");
+      return { notice: document.querySelector(".works-body .feedback.ok")?.textContent, rows: document.querySelectorAll(".work-row").length, item, active: document.querySelector("#work-name")?.textContent };
+    })()`);
+    check("从更多菜单新建作品成功：持久化、留在当前作品、列表即时更新", newWorkCreated.notice?.includes("已新建《更多入口新作品》") && newWorkCreated.rows === 8 && newWorkCreated.item && newWorkCreated.item.chapters.length === 1 && newWorkCreated.active === "最后一班电梯", JSON.stringify({ notice: newWorkCreated.notice, rows: newWorkCreated.rows, active: newWorkCreated.active }));
+    await cdp.key("Escape", "Escape", 0, 27);
+    await wait(200);
+    check("Esc 关闭作品面板并归还左上作品入口焦点", await ev(`!document.querySelector(".panel-dialog.mode-works") && document.activeElement?.classList.contains("work")`));
 
     // ------------------------------------------------------------------
     // 16b. Legacy project data under inkstone.* keys is preserved

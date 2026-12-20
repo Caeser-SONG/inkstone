@@ -41,13 +41,16 @@ import {
   readStoryAnalysis,
   readWhiteDrafts,
   readWhiteNotes,
+  readWorkVersions,
   readWritingPosition,
+  deleteWorkVersions,
   saveActiveProjectId,
   saveProjects,
   saveSavedChapter,
   saveSavedChapters,
   saveWhiteDrafts,
   saveWhiteNotes,
+  saveWorkVersions,
   saveWritingPosition,
   type WhiteNote,
 } from "./services/storage";
@@ -74,11 +77,12 @@ import {
   defaultWritingSettings,
 } from "./services/workbenchData";
 import {
+  createWorkVersion,
   recordManualSnapshot,
   removeVersionById,
 } from "./services/versionService";
 import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
-import type { NovelProject, SavedChapter } from "./types/story";
+import type { Chapter, NovelProject, SavedChapter } from "./types/story";
 import type {
   PersonConflict,
   WorkCharacter,
@@ -105,6 +109,15 @@ type BackEntry = {
   start: number;
   end: number;
   scrollTop: number;
+};
+
+type ChapterUndo = {
+  projectId: string;
+  projectTitle: string;
+  newChapterId: number;
+  newChapterIndex: number;
+  prevChapterId: number;
+  prevPos: SessionPosition;
 };
 
 type PendingNote = {
@@ -241,6 +254,10 @@ function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreFocusHold, setMoreFocusHold] = useState(false);
   const [worksFocusSignal, setWorksFocusSignal] = useState(0);
+  const [worksFocusNewSignal, setWorksFocusNewSignal] = useState(0);
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [chapterUndoToast, setChapterUndoToast] = useState<ChapterUndo | null>(null);
   const [exportTargetProjectId, setExportTargetProjectId] = useState("");
   const [versionsInitialChapter, setVersionsInitialChapter] = useState(0);
   const [versionUndo, setVersionUndo] = useState<VersionUndo | null>(null);
@@ -269,6 +286,16 @@ function App() {
   const chaptersButtonRef = useRef<HTMLButtonElement | null>(null);
   const historyButtonRef = useRef<HTMLButtonElement | null>(null);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const titleEditingRef = useRef(false);
+  titleEditingRef.current = titleEditing;
+  const titleDraftRef = useRef("");
+  titleDraftRef.current = titleDraft;
+  const titleComposingRef = useRef(false);
+  const titleCommittedRef = useRef(false);
+  const chapterUndoTimerRef = useRef(0);
+  const chapterUndoRef = useRef<ChapterUndo | null>(null);
+  chapterUndoRef.current = chapterUndoToast;
   const workbenchOwnerRef = useRef<HTMLElement | null>(null);
   const workbenchModalRef = useRef<WorkbenchModal>("");
   workbenchModalRef.current = workbenchModal;
@@ -574,6 +601,12 @@ function App() {
     if (previous !== value) {
       changed = true;
       if (handoffManualOpen) setHandoffManualOpen(false);
+      if (chapterUndoRef.current && chapterUndoRef.current.newChapterId === chapterId && value.trim() !== "") {
+        window.clearTimeout(chapterUndoTimerRef.current);
+        chapterUndoTimerRef.current = 0;
+        chapterUndoRef.current = null;
+        setChapterUndoToast(null);
+      }
       adjustNotes(previous, value);
       const next = { ...draftsRef.current, [chapterId]: value };
       draftsRef.current = next;
@@ -722,9 +755,22 @@ function App() {
     setWorkbenchModal(mode);
   };
 
-  const openWorksPanel = (focusImport = false, owner: HTMLElement | null = workButtonRef.current) => {
+  const openWorksPanel = (
+    focusImport = false,
+    owner: HTMLElement | null = workButtonRef.current,
+    focusNewWork = false,
+  ) => {
     if (focusModeRef.current) return;
     if (dialogModeRef.current === "works") {
+      if (focusNewWork) {
+        setWorksFocusNewSignal((value) => value + 1);
+        window.setTimeout(() => {
+          const input = document.querySelector<HTMLInputElement>("#new-work-title");
+          input?.scrollIntoView({ block: "nearest" });
+          input?.focus({ preventScroll: true });
+        }, 0);
+        return;
+      }
       if (focusImport) {
         setWorksFocusSignal((value) => value + 1);
         window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 0);
@@ -748,9 +794,268 @@ function App() {
     dialogModeRef.current = "works";
     setDialogMode("works");
     setWorksFocusSignal(focusImport ? (value) => value + 1 : 0);
+    setWorksFocusNewSignal(focusNewWork ? (value) => value + 1 : 0);
     if (focusImport) {
       window.setTimeout(() => document.querySelector<HTMLElement>("#import-drop")?.focus({ preventScroll: true }), 30);
     }
+  };
+
+  const clearChapterUndoToast = () => {
+    window.clearTimeout(chapterUndoTimerRef.current);
+    chapterUndoTimerRef.current = 0;
+    chapterUndoRef.current = null;
+    setChapterUndoToast(null);
+  };
+
+  const renameChapter = (project: NovelProject, chapter: Chapter, newTitle: string) => {
+    const nextProjects = projectsRef.current.map((item) =>
+      item.id !== project.id
+        ? item
+        : {
+            ...item,
+            chapters: item.chapters.map((entry) =>
+              entry.id === chapter.id ? { ...entry, title: newTitle } : entry,
+            ),
+          },
+    );
+    saveProjects(nextProjects);
+    projectsRef.current = nextProjects;
+    setProjects(nextProjects);
+    const saved = readSavedChapters(project.id);
+    const previousSaved = saved.find((entry) => entry.id === chapter.id);
+    if (previousSaved) {
+      const renamedSaved: SavedChapter = { ...previousSaved, title: newTitle };
+      const nextSaved = [...saved.filter((entry) => entry.id !== chapter.id), renamedSaved].sort(
+        (a, b) => a.id - b.id,
+      );
+      saveSavedChapters(project.id, nextSaved);
+      savedChaptersRef.current = nextSaved;
+      setSavedChapters(nextSaved);
+      void saveSavedChapter(project.id, project.title, renamedSaved).catch((error) =>
+        console.error("无法同步章节标题", error),
+      );
+    }
+    const versions = readWorkVersions(project.id, chapter.id);
+    if (versions.length) {
+      saveWorkVersions(
+        project.id,
+        chapter.id,
+        versions.map((version) => ({ ...version, title: newTitle })),
+      );
+    }
+    setNotice("已更新章节标题。");
+  };
+
+  const startTitleEdit = () => {
+    const project = activeProjectRef.current;
+    const chapter = project?.chapters.find((item) => item.id === activeChapterRef.current);
+    if (!project || !chapter || focusModeRef.current) return;
+    if (dialogModeRef.current || workbenchModalRef.current || moreOpenRef.current) return;
+    titleCommittedRef.current = false;
+    titleComposingRef.current = false;
+    titleDraftRef.current = chapter.title;
+    setTitleDraft(chapter.title);
+    setTitleEditing(true);
+  };
+
+  const commitTitleEdit = (focusTitle = false) => {
+    if (!titleEditingRef.current || titleCommittedRef.current) return;
+    titleCommittedRef.current = true;
+    const project = activeProjectRef.current;
+    const chapterId = activeChapterRef.current;
+    const chapter = project?.chapters.find((item) => item.id === chapterId);
+    const nextTitle = titleDraftRef.current.trim();
+    setTitleEditing(false);
+    if (!project || !chapter) return;
+    if (!nextTitle) {
+      setTitleDraft(chapter.title);
+      setNotice("章节标题不能为空。");
+      if (focusTitle) window.setTimeout(() => document.querySelector<HTMLElement>("#chapter-name")?.focus({ preventScroll: true }), 0);
+      return;
+    }
+    if (nextTitle !== chapter.title) renameChapter(project, chapter, nextTitle);
+    setTitleDraft(nextTitle);
+    if (focusTitle) {
+      window.setTimeout(() => editorRef.current?.focus({ preventScroll: true }), 0);
+    }
+  };
+
+  const cancelTitleEdit = (focusTitle = true) => {
+    if (!titleEditingRef.current) return;
+    titleCommittedRef.current = true;
+    titleComposingRef.current = false;
+    const project = activeProjectRef.current;
+    const chapter = project?.chapters.find((item) => item.id === activeChapterRef.current);
+    setTitleDraft(chapter?.title || "");
+    setTitleEditing(false);
+    if (focusTitle) {
+      window.setTimeout(() => document.querySelector<HTMLElement>("#chapter-name")?.focus({ preventScroll: true }), 0);
+    }
+  };
+
+  const flushTitleEdit = () => {
+    if (titleEditingRef.current) commitTitleEdit(false);
+  };
+
+  const createNewChapter = () => {
+    const project = activeProjectRef.current;
+    if (!project) return;
+    if (dialogModeRef.current) closePanel(false);
+    if (workbenchModalRef.current) closeWorkbench(false);
+    closeMoreMenu(false);
+    clearUndoToast();
+    clearChapterUndoToast();
+    flushTitleEdit();
+    capture();
+    persistDraftNow();
+    persistPositionNow();
+    const prevChapterId = activeChapterRef.current;
+    const prevPos = sessionPositionsRef.current.get(prevChapterId) ?? {
+      start: editorRef.current?.selectionStart ?? 0,
+      end: editorRef.current?.selectionEnd ?? 0,
+      scrollTop: viewportRef.current?.scrollTop ?? 0,
+    };
+    const newId = Math.max(0, ...project.chapters.map((chapter) => chapter.id)) + 1;
+    const newChapter: Chapter = {
+      id: newId,
+      title: "未命名章节",
+      words: "0",
+      status: "draft",
+    };
+    const nextProjects = projectsRef.current.map((item) =>
+      item.id !== project.id
+        ? item
+        : { ...item, chapters: [...item.chapters, newChapter] },
+    );
+    saveProjects(nextProjects);
+    projectsRef.current = nextProjects;
+    setProjects(nextProjects);
+    const nextDrafts = { ...draftsRef.current, [newId]: "" };
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
+    saveWhiteDrafts(project.id, nextDrafts);
+    saveWorkVersions(project.id, newId, [
+      createWorkVersion(newId, "未命名章节", "", "新章初稿"),
+    ]);
+    const session = activeSessionRef.current;
+    if (session && session.bookId === project.id) {
+      const nextSession = { ...session, baseline: [...session.baseline, 0] };
+      activeSessionRef.current = nextSession;
+      setActiveSession(nextSession);
+      persistActiveSession(project.id, nextSession);
+    }
+    sessionPositionsRef.current.set(newId, { start: 0, end: 0, scrollTop: 0 });
+    pendingRestoreRef.current = {
+      projectId: project.id,
+      chapterId: newId,
+      start: 0,
+      end: 0,
+      scrollTop: 0,
+      focus: true,
+    };
+    setReports(listSaveReports(project.id, newId));
+    setActiveReportId(null);
+    setHandoffDismissed(false);
+    setHandoffManualOpen(false);
+    setChangePanelOpen(false);
+    setPeek(null);
+    setSelectionPos(null);
+    setTitleEditing(false);
+    setTitleDraft("未命名章节");
+    compactRef.current = false;
+    setTitleCompact(false);
+    const undoRecord: ChapterUndo = {
+      projectId: project.id,
+      projectTitle: project.title,
+      newChapterId: newId,
+      newChapterIndex: project.chapters.length,
+      prevChapterId,
+      prevPos: { ...prevPos },
+    };
+    chapterUndoRef.current = undoRecord;
+    setChapterUndoToast(undoRecord);
+    chapterUndoTimerRef.current = window.setTimeout(() => {
+      chapterUndoRef.current = null;
+      setChapterUndoToast(null);
+    }, 9000);
+    activeChapterRef.current = newId;
+    setActiveChapterId(newId);
+  };
+
+  const undoNewChapter = (record: ChapterUndo | null) => {
+    if (!record) return;
+    const project = projectsRef.current.find((item) => item.id === record.projectId);
+    if (!project || !project.chapters.some((chapter) => chapter.id === record.newChapterId)) {
+      clearChapterUndoToast();
+      return;
+    }
+    const activeProject = activeProjectIdRef.current === project.id;
+    const storedDrafts = activeProject ? { ...draftsRef.current } : readWhiteDrafts(project.id);
+    const newContent = activeProject
+      ? storedDrafts[record.newChapterId] ?? ""
+      : storedDrafts[String(record.newChapterId)] ?? "";
+    if (String(newContent).trim() !== "") {
+      clearChapterUndoToast();
+      setNotice("新章已有内容，无法撤销新建章节。");
+      return;
+    }
+    const nextProjects = projectsRef.current.map((item) =>
+      item.id !== project.id
+        ? item
+        : { ...item, chapters: item.chapters.filter((chapter) => chapter.id !== record.newChapterId) },
+    );
+    saveProjects(nextProjects);
+    projectsRef.current = nextProjects;
+    const activeNow = nextProjects.find((item) => item.id === activeProjectIdRef.current);
+    if (activeNow) activeProjectRef.current = activeNow;
+    setProjects(nextProjects);
+    if (activeProject) {
+      delete storedDrafts[record.newChapterId];
+      draftsRef.current = storedDrafts;
+      setDrafts(storedDrafts);
+    }
+    saveWhiteDrafts(project.id, storedDrafts);
+    const saved = readSavedChapters(project.id);
+    const nextSaved = saved.filter((entry) => entry.id !== record.newChapterId);
+    saveSavedChapters(project.id, nextSaved);
+    if (activeProject) {
+      savedChaptersRef.current = nextSaved;
+      setSavedChapters(nextSaved);
+    }
+    deleteWorkVersions(project.id, record.newChapterId);
+    const session = activeSessionRef.current;
+    if (session && session.bookId === project.id) {
+      const remaining = nextProjects.find((item) => item.id === project.id)?.chapters.length ?? 0;
+      const nextSession = { ...session, baseline: session.baseline.slice(0, remaining) };
+      activeSessionRef.current = nextSession;
+      setActiveSession(nextSession);
+      persistActiveSession(project.id, nextSession);
+    }
+    clearChapterUndoToast();
+    if (activeProject) {
+      const previousChapter = nextProjects
+        .find((item) => item.id === project.id)
+        ?.chapters.find((chapter) => chapter.id === record.prevChapterId);
+      const restoreId =
+        previousChapter?.id ??
+        nextProjects.find((item) => item.id === project.id)?.chapters.slice(-1)[0]?.id ??
+        0;
+      sessionPositionsRef.current.set(restoreId, record.prevPos);
+      pendingRestoreRef.current = {
+        projectId: project.id,
+        chapterId: restoreId,
+        start: record.prevPos.start,
+        end: record.prevPos.end,
+        scrollTop: record.prevPos.scrollTop,
+        focus: true,
+      };
+      setReports(listSaveReports(project.id, restoreId));
+      setActiveReportId(null);
+      activeChapterRef.current = restoreId;
+      setActiveChapterId(restoreId);
+      setRestoreTick((tick) => tick + 1);
+    }
+    setNotice("已撤销新建章节。");
   };
 
   const openMoreMenu = () => {
@@ -845,7 +1150,9 @@ function App() {
 
   const handleMoreAction = (action: MoreAction) => {
     closeMoreMenu(false);
-    if (action === "export") {
+    if (action === "new-work") {
+      openWorksPanel(false, workButtonRef.current, true);
+    } else if (action === "export") {
       openWorkbench("export", moreButtonRef.current, { projectId: activeProjectIdRef.current });
     } else if (action === "import") {
       openWorksPanel(true, workButtonRef.current);
@@ -928,6 +1235,7 @@ function App() {
   const navigate = (chapterId: number, target?: { start: number; end: number }) => {
     const project = activeProjectRef.current;
     if (!project) return;
+    flushTitleEdit();
     if (!project.chapters.some((chapter) => chapter.id === chapterId)) return;
     const currentId = activeChapterRef.current;
     if (chapterId === currentId && !target) {
@@ -1067,8 +1375,13 @@ function App() {
     setBackStack([]);
     pendingRestoreRef.current = null;
     setHandoffDismissed(false);
+    setHandoffManualOpen(false);
     setChangePanelOpen(false);
     setPeek(null);
+    window.clearTimeout(chapterUndoTimerRef.current);
+    chapterUndoTimerRef.current = 0;
+    chapterUndoRef.current = null;
+    setChapterUndoToast(null);
     saveActiveProjectId(projectId);
     setActiveProjectId(projectId);
   };
@@ -1400,13 +1713,42 @@ function App() {
 
   const handleTrackKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const button = (event.target as Element).closest<HTMLButtonElement>(".segment");
+    const target = event.target as Element;
     const project = activeProjectRef.current;
-    if (!button || !project) return;
+    if (!project) return;
+    const addButton = target.closest<HTMLButtonElement>(".add-chapter-btn");
+    const buttons = Array.from(trackRef.current?.querySelectorAll<HTMLButtonElement>(".segment") ?? []);
+    if (addButton) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        endPeek();
+        createNewChapter();
+      } else if (event.key === "ArrowLeft" || event.key === "Home") {
+        event.preventDefault();
+        const nextButton =
+          event.key === "Home" ? buttons[0] : buttons[buttons.length - 1];
+        nextButton?.focus({ preventScroll: true });
+        if (nextButton) segmentPreview(buttons.indexOf(nextButton), true, "keyboard", nextButton);
+      } else if (event.key === "ArrowRight" || event.key === "End") {
+        event.preventDefault();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        endPeek();
+        editorRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>(".segment");
+    if (!button) return;
     const index = Number(button.dataset.chapter);
     const chapterIndex = project.chapters.findIndex((chapter) => chapter.id === index);
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       event.preventDefault();
+      if (event.key === "ArrowRight" && chapterIndex >= project.chapters.length - 1) {
+        endPeek();
+        trackRef.current?.querySelector<HTMLButtonElement>(".add-chapter-btn")?.focus({ preventScroll: true });
+        return;
+      }
       const nextIndex =
         event.key === "Home"
           ? 0
@@ -1569,6 +1911,9 @@ function App() {
     setHandoffManualOpen(false);
     setVersionUndo(null);
     versionUndoRef.current = null;
+    titleCommittedRef.current = true;
+    setTitleEditing(false);
+    setTitleDraft("");
     setBackStack([]);
     backStackRef.current = [];
     setChangePanelOpen(false);
@@ -1684,6 +2029,14 @@ function App() {
   useEffect(() => {
     if (!handoffEligible) setHandoffDismissed(false);
   }, [handoffEligible, activeChapterId]);
+
+  useEffect(() => {
+    if (!titleEditing) return;
+    const input = titleInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [titleEditing]);
 
   // Focus for dialog content and panel positioning.
   useLayoutEffect(() => {
@@ -2115,6 +2468,18 @@ function App() {
                 </button>
               );
             })}
+            <button
+              className="add-chapter-row"
+              type="button"
+              data-ux="add-chapter"
+              onClick={() => {
+                closePanel(false);
+                createNewChapter();
+              }}
+            >
+              <WhiteIcon name="add" size={16} />
+              <span>添加章节</span>
+            </button>
             <p className="empty">按住圆点滑动预览 · ⌘⌥↓ 聚焦章节导航</p>
           </div>
         </>
@@ -2127,6 +2492,7 @@ function App() {
           activeProjectId={activeProjectId}
           activeChapterId={activeChapterId}
           focusImportSignal={worksFocusSignal}
+          focusNewWorkSignal={worksFocusNewSignal}
           onClose={() => closePanel(true)}
           onSelectWork={(projectId) => {
             closePanel(false);
@@ -2346,9 +2712,59 @@ function App() {
               </button>
             )}
           </div>
-          <h1 id="chapter-name" className={titleCompact ? "is-compact" : ""}>
-            {currentChapter?.title ?? "未命名章节"}
-          </h1>
+          {titleEditing ? (
+            <input
+              id="chapter-name"
+              ref={titleInputRef}
+              className={`chapter-title-input ${titleCompact ? "is-compact" : ""}`}
+              value={titleDraft}
+              aria-label="编辑章节标题"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => {
+                titleDraftRef.current = event.target.value;
+                setTitleDraft(event.target.value);
+              }}
+              onCompositionStart={() => {
+                titleComposingRef.current = true;
+              }}
+              onCompositionEnd={(event) => {
+                titleComposingRef.current = false;
+                titleDraftRef.current = event.currentTarget.value;
+                setTitleDraft(event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || titleComposingRef.current || event.keyCode === 229) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitTitleEdit(true);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelTitleEdit(true);
+                }
+              }}
+              onBlur={() => commitTitleEdit(false)}
+            />
+          ) : (
+            <h1
+              id="chapter-name"
+              className={`editable-title ${titleCompact ? "is-compact" : ""}`}
+              tabIndex={0}
+              role="button"
+              title="点击编辑章节标题"
+              aria-label={`章节标题：${currentChapter?.title ?? "未命名章节"}，点击编辑`}
+              onClick={startTitleEdit}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Enter" || event.key === "F2") {
+                  event.preventDefault();
+                  startTitleEdit();
+                }
+              }}
+            >
+              {currentChapter?.title ?? "未命名章节"}
+            </h1>
+          )}
           <div className="byline">
             <span id="chapter-count">{fmt(wordCount)} 字</span>
             <span className="dot-divider" />
@@ -2513,6 +2929,18 @@ function App() {
               </button>
             );
           })}
+          <button
+            className="add-chapter-btn"
+            type="button"
+            aria-label="新建下一章"
+            title="新建下一章"
+            onClick={() => {
+              endPeek();
+              createNewChapter();
+            }}
+          >
+            <WhiteIcon name="add" size={15} />
+          </button>
           {peek && (
             <div
               className="probe"
@@ -2839,7 +3267,19 @@ function App() {
         />
       )}
 
-      {undoToast && !focusMode && (
+      {chapterUndoToast && !focusMode && (
+        <div className="wb-toast toast" role="status" aria-live="polite">
+          <span>已新建第 {chapterUndoToast.newChapterIndex + 1} 章</span>
+          <button
+            className="toast-action"
+            type="button"
+            onClick={() => undoNewChapter(chapterUndoToast)}
+          >
+            撤销
+          </button>
+        </div>
+      )}
+      {!chapterUndoToast && undoToast && !focusMode && (
         <div className="wb-toast toast" role="status" aria-live="polite">
           <span>已恢复版本，当前正文已替换。</span>
           <button

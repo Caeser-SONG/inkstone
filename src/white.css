@@ -1286,11 +1286,11 @@
 .white-app .conflict-banner strong { display: block; font-weight: 650; }
 .white-app .conflict-banner ul { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
 .white-app .conflict-banner .btn-soft { flex: none; }
-.white-app .modal.panel-dialog { position: fixed; inset: 0; margin: auto; width: min(var(--modal-w, 520px), calc(100% - 28px)); max-height: min(calc(100dvh - 32px), 680px); padding: 0; z-index: auto; }
+.white-app .modal.panel-dialog { position: fixed; left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); margin: 0; width: min(var(--modal-w, 520px), calc(100% - 28px)); height: auto; max-height: min(calc(100vh - 32px), 680px); max-height: min(calc(100dvh - 32px), 680px); padding: 0; z-index: auto; }
 .white-app .modal.mode-versions.panel-dialog { --modal-w: 720px; }
 .white-app .modal.mode-export { --modal-w: 500px; }
 .white-app .modal.mode-sessions { --modal-w: 540px; }
-.white-app .modal.mode-settings { --modal-w: 560px; max-height: min(calc(100dvh - 32px), 720px); }
+.white-app .modal.mode-settings { --modal-w: 560px; max-height: min(calc(100vh - 32px), 720px); max-height: min(calc(100dvh - 32px), 720px); }
 .white-app .panel-dialog.mode-works { width: min(360px, calc(100% - 30px)); }
 .white-app .ver-item.result { display: block; min-height: 0; padding: 9px 11px; border-radius: 14px; font-size: 12.5px; }
 .white-app.focus .more-wrap, .white-app.focus .toast, .white-app.focus .recap-entry { display: none; }
@@ -1332,11 +1332,11 @@
 .white-app .feedback.err {color:var(--ink);font-weight:650}
 .white-app .muted {color:var(--muted);font-weight:500}
 /* 居中浮层：导出 / 版本历史 / 码字会话 / 设置 */
-.white-app .modal {position:fixed;inset:0;margin:auto;width:min(var(--modal-w,520px),calc(100% - 28px));height:fit-content;max-height:min(calc(100dvh - 32px),640px);padding:0;border:1px solid var(--edge);border-radius:26px;background:var(--panel);color:var(--ink);box-shadow:var(--float);overflow:hidden;animation:in .18s ease-out}
+.white-app .modal {position:fixed;left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);margin:0;width:min(var(--modal-w,520px),calc(100% - 28px));height:auto;max-height:min(calc(100vh - 32px),640px);max-height:min(calc(100dvh - 32px),640px);padding:0;border:1px solid var(--edge);border-radius:26px;background:var(--panel);color:var(--ink);box-shadow:var(--float);overflow:hidden;animation:in .18s ease-out}
 .white-app .modal[open] {display:flex;flex-direction:column}
 .white-app .modal[data-mode=versions] {--modal-w:720px}
 .white-app .modal[data-mode=sessions] {--modal-w:540px}
-.white-app .modal[data-mode=settings] {--modal-w:560px;max-height:min(calc(100dvh - 32px),720px)}
+.white-app .modal[data-mode=settings] {--modal-w:560px;max-height:min(calc(100vh - 32px),720px);max-height:min(calc(100dvh - 32px),720px)}
 .white-app .modal[data-mode=export] {--modal-w:500px}
 .white-app .modal::backdrop, .white-app .drawer::backdrop {background:var(--scrim);backdrop-filter:blur(2px)}
 .white-app .modal-head, .white-app .drawer-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex:none}
@@ -1344,7 +1344,7 @@
 .white-app .modal-head h2 {font-size:18px;font-weight:695;letter-spacing:-.015em;margin-top:3px}
 .white-app .modal-head .round, .white-app .drawer-head .round {width:32px;height:32px;background:var(--close-bg);flex:none}
 .white-app .modal-head .round .i, .white-app .drawer-head .round .i {width:14px;height:14px}
-.white-app .modal-body {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px 22px 20px}
+.white-app .modal-body {flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;padding:2px 22px 20px}
 .white-app .modal .form-block {margin-top:14px}
 .white-app .form-label {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;color:var(--emphasis);font-size:11.5px;font-weight:650;letter-spacing:.02em}
 .white-app .form-label .muted {font-size:11px}
@@ -1581,4 +1581,98 @@
   .white-app .ver-list { max-height: 180px; }
   .white-app .form-grid { grid-template-columns: 1fr; }
   .white-app .stats-grid { grid-template-columns: 1fr; }
+}
+
+/* ===== 可编辑章节标题 / 新建下一章 / 新建作品入口增强 ===== */
+.white-app h1.editable-title {
+  cursor: text;
+  border-radius: 6px;
+  outline: none;
+}
+.white-app .chapter-title-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 11px 0 17px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: clamp(43px, 5.1vw, 72px);
+  font-weight: 720;
+  line-height: 1.07;
+  letter-spacing: -0.055em;
+  caret-color: var(--accent);
+  border-radius: 6px;
+  transition: font-size 0.22s ease, margin 0.22s ease, letter-spacing 0.22s ease, box-shadow 0.18s;
+}
+.white-app .chapter-title-input.is-compact {
+  font-size: clamp(26px, 2.5vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  margin: 2px 0 9px;
+}
+.white-app .add-chapter-btn {
+  flex: none;
+  width: 28px;
+  height: 37px;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  z-index: 1;
+  color: var(--muted);
+}
+.white-app .add-chapter-btn:hover {
+  background: var(--hover);
+  color: var(--emphasis);
+}
+.white-app .add-chapter-btn .i {
+  width: 15px;
+  height: 15px;
+}
+.white-app .add-chapter-row {
+  width: 100%;
+  min-height: 43px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 8px 9px;
+  margin-top: 5px;
+  border-radius: 14px;
+  font-size: 14px;
+  background: var(--note-card);
+}
+.white-app .add-chapter-row:hover {
+  background: var(--hover);
+}
+.white-app .add-chapter-row > .i {
+  margin-left: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.white-app .add-chapter-row > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--emphasis);
+}
+.white-app .work-foot-btn-primary {
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 18px;
+  min-width: 132px;
+}
+@media (max-height: 750px) {
+  .white-app .chapter-title-input {
+    font-size: clamp(41px, 5vw, 56px);
+    margin-bottom: 14px;
+  }
+  .white-app .chapter-title-input.is-compact {
+    font-size: clamp(26px, 2.5vw, 34px);
+    margin: 2px 0 9px;
+  }
 }

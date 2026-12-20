@@ -16,6 +16,7 @@ type Props = {
   activeProjectId: string;
   activeChapterId: number;
   focusImportSignal?: number;
+  focusNewWorkSignal?: number;
   onClose: () => void;
   onSelectWork: (projectId: string) => void;
   onExportWork: (projectId: string) => void;
@@ -32,6 +33,7 @@ export function WorksPanel({
   activeProjectId,
   activeChapterId,
   focusImportSignal,
+  focusNewWorkSignal,
   onClose,
   onSelectWork,
   onExportWork,
@@ -62,6 +64,20 @@ export function WorksPanel({
   useEffect(() => {
     if (focusImportSignal && focusImportSignal > 0) focusSelector("#import-drop");
   }, [focusImportSignal]);
+
+  useEffect(() => {
+    if (!focusNewWorkSignal || focusNewWorkSignal <= 0) return;
+    setNewWorkOpen(true);
+    setNewWorkError("");
+    setNotice("");
+    const timer = window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>("#new-work-title");
+      if (!input) return;
+      input.scrollIntoView({ block: "nearest" });
+      input.focus({ preventScroll: true });
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [focusNewWorkSignal]);
 
   useEffect(() => {
     return () => {
@@ -345,7 +361,7 @@ export function WorksPanel({
             </form>
           ) : (
             <button
-              className="work-foot-btn"
+              className="btn-primary btn-sm work-foot-btn-primary new-work-btn"
               type="button"
               data-ux="new-work-toggle"
               onClick={() => {
@@ -355,7 +371,7 @@ export function WorksPanel({
                 focusSelector("#new-work-title");
               }}
             >
-              <WhiteIcon name="add" size={15} />
+              <WhiteIcon name="add" size={14} />
               <span>新建作品</span>
             </button>
           )}

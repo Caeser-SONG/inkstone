@@ -24,6 +24,13 @@ export function ModalDialog({
 }: Props) {
   const ref = useRef<HTMLDialogElement | null>(null);
 
+  const resolveTarget = (dialog: HTMLDialogElement) =>
+    (initialFocus ? dialog.querySelector<HTMLElement>(initialFocus) : null) ||
+    dialog.querySelector<HTMLElement>("[data-autofocus]") ||
+    dialog.querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -33,27 +40,40 @@ export function ModalDialog({
       } catch {
         dialog.setAttribute("open", "");
       }
+      // WKWebView may not run the async focus retry reliably for background windows;
+      // focus the intended initial control synchronously right after showModal().
+      resolveTarget(dialog)?.focus({ preventScroll: true });
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open]);
+  }, [open, initialFocus]);
 
   useEffect(() => {
     if (!open) return;
     const dialog = ref.current;
     if (!dialog) return;
-    const timer = window.setTimeout(() => {
-      const target =
-        (initialFocus
-          ? dialog.querySelector<HTMLElement>(initialFocus)
-          : null) ||
-        dialog.querySelector<HTMLElement>("[data-autofocus]") ||
-        dialog.querySelector<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        );
-      target?.focus({ preventScroll: true });
-    }, 0);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let targetFocused = false;
+    const focusTarget = () => {
+      if (cancelled) return;
+      const current = ref.current;
+      if (!current || !current.open) return;
+      if (targetFocused && current.contains(document.activeElement)) return;
+      const target = resolveTarget(current);
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      targetFocused = document.activeElement === target;
+    };
+    const timers = [
+      window.setTimeout(focusTarget, 0),
+      window.setTimeout(focusTarget, 60),
+      window.setTimeout(focusTarget, 180),
+      window.setTimeout(focusTarget, 360),
+    ];
+    return () => {
+      cancelled = true;
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
   }, [open, initialFocus]);
 
   return (

@@ -147,6 +147,16 @@ export function appendWorkVersion(projectId: string, chapterId: number, version:
   return next;
 }
 
+/** Removes a chapter's history plus its aggregated `.version-history` entry. */
+export function deleteWorkVersions(projectId: string, chapterId: number) {
+  removeValue(chapterHistoryKey(projectId, chapterId));
+  const legacy = readJson<Record<string, ChapterVersion[]>>(versionHistoryKey(projectId), {});
+  if (Object.prototype.hasOwnProperty.call(legacy, String(chapterId))) {
+    delete legacy[String(chapterId)];
+    writeValue(versionHistoryKey(projectId), JSON.stringify(legacy));
+  }
+}
+
 export function readLibrary(projectId: string) { return readJson<LibraryItem[]>(libraryKey(projectId), []); }
 export function saveLibrary(projectId: string, items: LibraryItem[]) { writeValue(libraryKey(projectId), JSON.stringify(items)); }
 export function readSkills(projectId: string) { return readJson<WritingSkill[]>(skillsKey(projectId), []); }
@@ -183,6 +193,9 @@ export function readProjectEntry<T>(projectId: string, suffix: string, fallback:
 }
 export function writeProjectEntry(projectId: string, suffix: string, value: unknown) {
   writeValue(projectEntryKey(projectId, suffix), JSON.stringify(value));
+}
+export function removeProjectEntry(projectId: string, suffix: string) {
+  removeValue(projectEntryKey(projectId, suffix));
 }
 
 const whiteDraftsKey = (projectId: string) => `inkstone.project.${projectId}.white-drafts`;

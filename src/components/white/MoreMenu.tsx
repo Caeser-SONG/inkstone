@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { WhiteIcon, type WhiteIconName } from "./WhiteIcons";
 
 export type MoreAction =
+  | "new-work"
   | "export"
   | "import"
   | "versions"
@@ -25,6 +26,7 @@ const groups: { label: string; items: { action: MoreAction; icon: WhiteIconName;
     items: [
       { action: "export", icon: "download", text: "导出 Markdown…", kbd: "⌘⇧X", ux: "menu-export" },
       { action: "import", icon: "upload", text: "导入作品…", kbd: "⌘⇧O", ux: "menu-import" },
+      { action: "new-work", icon: "add", text: "新建作品…", kbd: "", ux: "menu-new-work" },
     ],
   },
   {
@@ -123,10 +125,16 @@ export function MoreMenu({ open, quiet, buttonRef, onToggle, onSelect, onFocusHo
                 key={item.action}
                 data-ux={item.ux}
                 onClick={() => onSelect(item.action)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelect(item.action);
+                  }
+                }}
               >
                 <WhiteIcon name={item.icon} size={16} />
                 <span>{item.text}</span>
-                <span className="kbd">{item.kbd}</span>
+                {item.kbd && <span className="kbd">{item.kbd}</span>}
               </button>
             ))}
           </div>

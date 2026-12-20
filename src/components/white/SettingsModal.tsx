@@ -133,6 +133,7 @@ export function SettingsModal({ project, settings, onSettingsChange, onModelChan
               <span>Provider</span>
               <select
                 id="model-provider"
+                autoFocus
                 aria-label="Provider"
                 value={provider}
                 onChange={(event) => {
