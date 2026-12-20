@@ -11,6 +11,7 @@ import {
 import { readWorkVersions } from "../../services/storage";
 import { countChars } from "../../services/versionService";
 import { ModalDialog } from "./ModalDialog";
+import { WhiteSelect } from "./WhiteSelect";
 import { WhiteIcon } from "./WhiteIcons";
 
 export type VersionUndo = {
@@ -161,18 +162,16 @@ export function VersionsModal({
         <div className="versions">
           <div className="ver-side">
             <div className="form-label">章节</div>
-            <select
+            <WhiteSelect
               id="ver-chapter"
-              aria-label="选择章节"
-              value={chapterId}
-              onChange={(event) => selectChapter(Number(event.target.value))}
-            >
-              {project.chapters.map((item, index) => (
-                <option key={item.id} value={item.id}>
-                  第 {index + 1} 章 · {item.title}
-                </option>
-              ))}
-            </select>
+              ariaLabel="选择章节"
+              value={String(chapterId)}
+              options={project.chapters.map((item, index) => ({
+                value: String(item.id),
+                label: `第 ${index + 1} 章 · ${item.title}`,
+              }))}
+              onChange={(value) => selectChapter(Number(value))}
+            />
             <div className="ver-count">共 {list.length} 个版本 · 最多保留 30 个</div>
             <div className="ver-list" role="list" aria-label="历史版本">
               {list.length ? (

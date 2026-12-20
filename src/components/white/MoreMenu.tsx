@@ -9,6 +9,7 @@ export type MoreAction =
   | "sessions"
   | "characters"
   | "storylines"
+  | "typography"
   | "settings";
 
 type Props = {
@@ -36,6 +37,7 @@ const groups: { label: string; items: { action: MoreAction; icon: WhiteIconName;
       { action: "sessions", icon: "chart", text: "码字会话", kbd: "⌘⇧T", ux: "menu-sessions" },
       { action: "characters", icon: "people", text: "人物", kbd: "⌘⇧C", ux: "menu-characters" },
       { action: "storylines", icon: "route", text: "故事线", kbd: "⌘⇧L", ux: "menu-storylines" },
+      { action: "typography", icon: "paragraph", text: "排版…", kbd: "⌘⇧P", ux: "menu-typography" },
     ],
   },
   {

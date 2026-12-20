@@ -3,6 +3,9 @@ import type {
   AgentCharacterCandidate,
   AgentStorylineCandidate,
   PersonConflict,
+  TypographyFont,
+  TypographyLineHeight,
+  TypographySettings,
   WorkCharacter,
   WorkStoryline,
   WritingSettings,
@@ -18,6 +21,39 @@ import {
   writeProjectEntry,
 } from "./storage";
 import { ensureSeedVersions } from "./versionService";
+
+export const defaultTypographySettings: TypographySettings = {
+  charsPerLine: 38,
+  fontSize: 18,
+  lineHeight: "body",
+  fontFamily: "system",
+};
+
+const typographyFonts: TypographyFont[] = ["system", "songti", "heiti", "kaiti"];
+const typographyLineHeights: TypographyLineHeight[] = ["compact", "body", "relaxed"];
+
+export function normalizeTypographySettings(input?: Partial<TypographySettings> | null): TypographySettings {
+  const chars = Math.round(Number(input?.charsPerLine));
+  const fontSize = Math.round(Number(input?.fontSize));
+  return {
+    charsPerLine: Number.isFinite(chars) ? Math.max(30, Math.min(80, chars)) : defaultTypographySettings.charsPerLine,
+    fontSize: Number.isFinite(fontSize) ? Math.max(15, Math.min(20, fontSize)) : defaultTypographySettings.fontSize,
+    lineHeight: typographyLineHeights.includes(input?.lineHeight as TypographyLineHeight)
+      ? (input?.lineHeight as TypographyLineHeight)
+      : defaultTypographySettings.lineHeight,
+    fontFamily: typographyFonts.includes(input?.fontFamily as TypographyFont)
+      ? (input?.fontFamily as TypographyFont)
+      : defaultTypographySettings.fontFamily,
+  };
+}
+
+export function readTypographySettings(projectId: string): TypographySettings {
+  return normalizeTypographySettings(readProjectEntry<Partial<TypographySettings>>(projectId, "typography", {}));
+}
+
+export function saveTypographySettings(projectId: string, settings: TypographySettings) {
+  writeProjectEntry(projectId, "typography", normalizeTypographySettings(settings));
+}
 
 export const defaultWritingSettings: WritingSettings = {
   autoSave: true,

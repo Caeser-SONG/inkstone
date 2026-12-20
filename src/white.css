@@ -1676,3 +1676,222 @@
     margin: 2px 0 9px;
   }
 }
+
+/* ===== 纯白自定义下拉 Select ===== */
+.white-app .white-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.white-app .white-select-trigger {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0;
+  outline: 0;
+  border-radius: 13px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background 0.16s, box-shadow 0.16s;
+}
+.white-app .white-select-trigger:hover {
+  background: var(--hover);
+}
+.white-app .white-select-trigger[aria-expanded="true"],
+.white-app .white-select-trigger:focus-visible {
+  box-shadow: var(--ring);
+}
+.white-app .white-select-trigger[aria-expanded="true"] {
+  background: var(--tint);
+}
+.white-app .white-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.white-app .white-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.white-app .white-select-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.16s ease, color 0.16s;
+}
+.white-app .white-select-trigger[aria-expanded="true"] .white-select-chevron {
+  transform: rotate(180deg);
+  color: var(--emphasis);
+}
+.white-select-menu {
+  z-index: 90;
+  padding: 5px;
+  border: 1px solid #d3d3d8;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow: 0 3px 13px color-mix(in srgb, #161616 9%, transparent),
+    0 1px 3px color-mix(in srgb, #161616 6%, transparent),
+    0 10px 26px color-mix(in srgb, #161616 8%, transparent);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  animation: white-select-in 0.14s ease-out;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.white-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  color: #1d1d1f;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.white-select-option:hover,
+.white-select-option.active {
+  background: #f3f3f5;
+}
+.white-select-option.selected {
+  font-weight: 650;
+  background: #ededf0;
+}
+.white-select-option .white-select-check {
+  width: 14px;
+  height: 14px;
+  color: #0066cc;
+  flex: none;
+}
+.white-select-option .white-select-check.i,
+.white-app .white-select-check.i {
+  width: 14px;
+  height: 14px;
+  color: #0066cc;
+}
+@keyframes white-select-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .white-select-menu {
+    animation: none !important;
+  }
+  .white-app .white-select-chevron {
+    transition: none !important;
+  }
+}
+
+/* ===== 标题编辑无深灰焦点框 ===== */
+.white-app .chapter-title-input:focus,
+.white-app .chapter-title-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* ===== 排版设置与正文列宽 ===== */
+.white-app .viewport {
+  padding-left: clamp(8px, calc((100vw - var(--manuscript-width, 696px)) / 2), var(--edge-space));
+  padding-right: clamp(8px, calc((100vw - var(--manuscript-width, 696px)) / 2), var(--edge-space));
+}
+.white-app .manuscript {
+  width: min(100%, var(--manuscript-width, 696px));
+}
+.white-app .writer {
+  font-family: var(--body-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: var(--body-font-size, 18px);
+  line-height: var(--body-line-height, 1.84);
+  letter-spacing: var(--body-letter-spacing, 0.017em);
+}
+.white-app .modal.mode-typography,
+.white-app .modal[data-mode="typography"] {
+  --modal-w: 520px;
+  max-height: min(calc(100vh - 32px), 660px);
+  max-height: min(calc(100dvh - 32px), 660px);
+}
+.white-app .typo-field {
+  margin-top: 14px;
+}
+.white-app .typo-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.white-app .typo-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+.white-app .typo-slider:focus-visible {
+  box-shadow: var(--ring);
+  border-radius: 999px;
+}
+.white-app .typo-number {
+  flex: none;
+  width: 68px !important;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  border-radius: 12px;
+  background: var(--field);
+  padding: 8px 9px;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.white-app .typo-number:focus-visible {
+  box-shadow: var(--ring);
+}
+.white-app .typo-value {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.white-app .typo-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--edge) 65%, transparent);
+}
+@media (max-width: 1000px) {
+  .white-app .manuscript {
+    width: min(100%, 650px, var(--manuscript-width, 696px));
+  }
+}
+
+.white-app .drawer {
+  overflow: visible;
+}

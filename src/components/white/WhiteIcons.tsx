@@ -39,14 +39,16 @@ export function WhiteIcon({
   name,
   size,
   style,
+  className,
 }: {
   name: WhiteIconName;
   size?: number;
   style?: CSSProperties;
+  className?: string;
 }) {
   return (
     <svg
-      className="i"
+      className={`i${className ? ` ${className}` : ""}`}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

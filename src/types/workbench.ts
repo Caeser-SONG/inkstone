@@ -61,6 +61,17 @@ export type MergeResult<T> = {
   filled: { id: string; field: string }[];
 };
 
-export type WorkbenchModal = "" | "export" | "versions" | "sessions" | "characters" | "storylines" | "settings";
+export type TypographyFont = "system" | "songti" | "heiti" | "kaiti";
+export type TypographyLineHeight = "compact" | "body" | "relaxed";
+
+export type TypographySettings = {
+  /** Target number of full-width Chinese characters per body line (30-80). */
+  charsPerLine: number;
+  fontSize: number;
+  lineHeight: TypographyLineHeight;
+  fontFamily: TypographyFont;
+};
+
+export type WorkbenchModal = "" | "export" | "versions" | "sessions" | "characters" | "storylines" | "settings" | "typography";
 
 export type ImportPhase = "idle" | "parsing" | "success" | "error";

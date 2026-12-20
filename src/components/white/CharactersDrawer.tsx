@@ -7,6 +7,7 @@ import type {
   WorkStoryline,
 } from "../../types/workbench";
 import { ModalDialog } from "./ModalDialog";
+import { WhiteSelect } from "./WhiteSelect";
 import { WhiteIcon } from "./WhiteIcons";
 
 type Props = {
@@ -322,21 +323,22 @@ export function CharactersDrawer({
                   onChange={(event) => updateForm("line", event.target.value)}
                 />
               </label>
-              <label className="field">
+              <div className="field">
                 <span>首次登场</span>
-                <select
+                <WhiteSelect
                   id="char-first"
-                  value={form.firstChapter}
-                  onChange={(event) => updateForm("firstChapter", Number(event.target.value))}
-                >
-                  {project.chapters.map((chapter, index) => (
-                    <option key={chapter.id} value={index}>
-                      第 {index + 1} 章 · {chapter.title}
-                    </option>
-                  ))}
-                  <option value={-1}>尚未登场</option>
-                </select>
-              </label>
+                  ariaLabel="首次登场"
+                  value={String(form.firstChapter)}
+                  options={[
+                    ...project.chapters.map((chapter, index) => ({
+                      value: String(index),
+                      label: `第 ${index + 1} 章 · ${chapter.title}`,
+                    })),
+                    { value: "-1", label: "尚未登场" },
+                  ]}
+                  onChange={(value) => updateForm("firstChapter", Number(value))}
+                />
+              </div>
               <fieldset className="fieldset field">
                 <legend>关联故事线</legend>
                 <div className="check-grid">

@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type CSSProperties,
   type RefObject,
 } from "react";
 import { initialDraft } from "./data/demo";
@@ -19,6 +20,7 @@ import { MoreMenu, type MoreAction } from "./components/white/MoreMenu";
 import { SessionsModal } from "./components/white/SessionsModal";
 import { SettingsModal } from "./components/white/SettingsModal";
 import { StorylinesDrawer } from "./components/white/StorylinesDrawer";
+import { TypographyModal } from "./components/white/TypographyModal";
 import { VersionsModal, type VersionUndo } from "./components/white/VersionsModal";
 import { WhiteIcon } from "./components/white/WhiteIcons";
 import { WorksPanel } from "./components/white/WorksPanel";
@@ -70,12 +72,17 @@ import {
   readCharacters,
   readStorylineConflicts,
   readStorylines,
+  readTypographySettings,
   readWritingSettings,
   saveCharacters,
   saveStorylines,
+  saveTypographySettings,
   saveWritingSettings,
+  defaultTypographySettings,
   defaultWritingSettings,
+  normalizeTypographySettings,
 } from "./services/workbenchData";
+import { typographyCssVars } from "./services/typography";
 import {
   createWorkVersion,
   recordManualSnapshot,
@@ -85,6 +92,7 @@ import type { VersionEvidence, WritingPosition } from "./types/serialHandoff";
 import type { Chapter, NovelProject, SavedChapter } from "./types/story";
 import type {
   PersonConflict,
+  TypographySettings,
   WorkCharacter,
   WorkStoryline,
   WorkbenchModal,
@@ -265,6 +273,7 @@ function App() {
   const [characters, setCharacters] = useState<WorkCharacter[]>([]);
   const [storylines, setStorylines] = useState<WorkStoryline[]>([]);
   const [workSettings, setWorkSettings] = useState<WritingSettings>(defaultWritingSettings);
+  const [typography, setTypography] = useState<TypographySettings>(defaultTypographySettings);
   const [characterConflicts, setCharacterConflicts] = useState<PersonConflict[]>([]);
   const [storylineConflicts, setStorylineConflicts] = useState<PersonConflict[]>([]);
   const [activeSession, setActiveSession] = useState<WorkActiveSession | null>(null);
@@ -1174,6 +1183,13 @@ function App() {
     }
   };
 
+  const updateTypography = (next: TypographySettings) => {
+    const normalized = normalizeTypographySettings(next);
+    setTypography(normalized);
+    const project = activeProjectRef.current;
+    if (project) saveTypographySettings(project.id, normalized);
+  };
+
   const updateCharactersState = (next: WorkCharacter[]) => {
     setCharacters(next);
     charactersRef.current = next;
@@ -1260,6 +1276,11 @@ function App() {
       const start = Math.max(0, Math.min(content.length, target.start));
       const end = Math.max(start, Math.min(content.length, target.end));
       sessionPositionsRef.current.set(chapterId, { start, end, scrollTop: 0 });
+      if (chapterId === currentId) {
+        pendingRestoreRef.current = null;
+        locate(start, end);
+        return;
+      }
       pendingRestoreRef.current = { projectId: project.id, chapterId, start, end, scrollTop: 0, focus: true, locate: true };
     } else {
       if (!sessionPositionsRef.current.has(chapterId)) {
@@ -1905,6 +1926,7 @@ function App() {
     const settings = readWritingSettings(project.id);
     workSettingsRef.current = settings;
     setWorkSettings(settings);
+    setTypography(readTypographySettings(project.id));
     setCharacterConflicts(readCharacterConflicts(project.id));
     setStorylineConflicts(readStorylineConflicts(project.id));
     setActiveSession(ensureActiveSession(project.id, project.chapters.map((chapter) => chapter.id), map));
@@ -2012,6 +2034,16 @@ function App() {
     });
     sessionPositionsRef.current.set(chapterId, { start, end, scrollTop: viewport.scrollTop });
   }, [ready, activeProjectId, activeChapterId, restoreTick]);
+
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const viewport = viewportRef.current;
+    const scrollTop = viewport?.scrollTop ?? 0;
+    resizeEditor();
+    if (viewport) viewport.scrollTop = scrollTop;
+    updateSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typography, ready]);
 
   // Subscribe to serial handoff updates for the active project.
   useEffect(() => {
@@ -2178,6 +2210,11 @@ function App() {
             if (event.code === "KeyL") {
               event.preventDefault();
               actions.openWorkbench("storylines", moreButtonRef.current);
+              return;
+            }
+            if (event.code === "KeyP") {
+              event.preventDefault();
+              actions.openWorkbench("typography", moreButtonRef.current);
               return;
             }
             if (event.code === "KeyX") {
@@ -2597,7 +2634,10 @@ function App() {
   };
 
   return (
-    <div className={`white-app ${focusMode ? "focus" : ""} ${keepOverlays ? "keep-overlays" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}>
+    <div
+      className={`white-app ${focusMode ? "focus" : ""} ${keepOverlays ? "keep-overlays" : ""} ${deckCollapsed ? "deck-auto-hidden" : ""}`}
+      style={typographyCssVars(typography) as CSSProperties}
+    >
       <header className="top">
         <button
           className="work"
@@ -3253,6 +3293,15 @@ function App() {
             clearStorylineConflicts(activeProject.id);
           }}
           onJumpChapter={jumpToChapterIndex}
+          onClose={() => closeWorkbench(true)}
+        />
+      )}
+
+      {workbenchModal === "typography" && activeProject && (
+        <TypographyModal
+          project={activeProject}
+          typography={typography}
+          onChange={updateTypography}
           onClose={() => closeWorkbench(true)}
         />
       )}

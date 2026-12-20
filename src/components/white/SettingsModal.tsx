@@ -12,6 +12,7 @@ import {
 } from "../../services/modelConfig";
 import { isBrowserKeychainFallback } from "../../services/keychain";
 import { ModalDialog } from "./ModalDialog";
+import { WhiteSelect } from "./WhiteSelect";
 import { WhiteIcon } from "./WhiteIcons";
 
 type Props = {
@@ -129,25 +130,19 @@ export function SettingsModal({ project, settings, onSettingsChange, onModelChan
             模型设置
           </div>
           <div className="form-grid">
-            <label className="field">
+            <div className="field">
               <span>Provider</span>
-              <select
+              <WhiteSelect
                 id="model-provider"
-                autoFocus
-                aria-label="Provider"
+                ariaLabel="Provider"
                 value={provider}
-                onChange={(event) => {
-                  setProvider(event.target.value);
+                options={providerOptions.map(([value, label]) => ({ value, label }))}
+                onChange={(value) => {
+                  setProvider(value);
                   clearTest();
                 }}
-              >
-                {providerOptions.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
             <label className="field">
               <span>模型名</span>
               <input
