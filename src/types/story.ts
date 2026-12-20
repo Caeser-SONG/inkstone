@@ -29,7 +29,13 @@ export type SavedChapter = {
   savedAt: string;
 };
 
-export type ChapterVersion = SavedChapter & { wordCount: number };
+export type ChapterVersion = SavedChapter & {
+  wordCount: number;
+  /** Unique version id; older records fall back to savedAt. */
+  versionId?: string;
+  summary?: string;
+  chapterId?: number;
+};
 
 export type LibraryItem = { id: string; title: string; url: string; notes: string; sourceText?: string; addedAt: string };
 
@@ -63,6 +69,12 @@ export type ActiveWritingSession = {
   accruedSeconds: number;
   resumedAt?: string;
   status: "running" | "paused";
+  /** Per-chapter word count baseline for today's writing session. */
+  baseline?: number[];
+  /** Sum of net words already recorded today (keeps today's total monotonic). */
+  earned?: number;
+  bookId?: string;
+  dayKey?: string;
 };
 
 export type WritingSession = {
@@ -73,6 +85,8 @@ export type WritingSession = {
   startWordCount: number;
   endWordCount: number;
   activeSeconds: number;
+  /** Net words of the recorded session (optional for legacy records). */
+  delta?: number;
 };
 
 export type WorkshopAgentRole = "writer" | "editor" | "reader";

@@ -15,7 +15,7 @@ const handoffWrites = new Map<string, { pending: Promise<void>; persisted: strin
 const handoffListeners = new Map<string, Set<() => void>>();
 
 export const defaultModelConfig: ModelConfig = {
-  provider: "Moonshot AI", model: "moonshot-k2", baseUrl: "https://api.moonshot.cn/v1", apiKey: "", agentInterval: 15,
+  provider: "openai-compatible", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "", agentInterval: 15,
 };
 
 function readValue(key: string): string | null {
@@ -67,7 +67,8 @@ export async function initializePersistentStorage(): Promise<StorageLocation> {
 }
 
 export function readModelConfig(): ModelConfig { return { ...defaultModelConfig, ...readJson<Partial<ModelConfig>>(modelConfigKey, {}) }; }
-export function saveModelConfig(config: ModelConfig) { writeValue(modelConfigKey, JSON.stringify(config)); }
+/** API keys are never persisted in localStorage/model-config; they live in Keychain or the preview memory stub. */
+export function saveModelConfig(config: ModelConfig) { writeValue(modelConfigKey, JSON.stringify({ ...config, apiKey: "" })); }
 
 const defaultProject: NovelProject = { id: demoProjectId, title: "归舟书局", createdAt: "2026-08-08T00:00:00.000Z", chapters: demoChapters };
 
@@ -117,8 +118,33 @@ export function saveCreativeCharter(projectId: string, charter: CreativeCharter)
 
 export function readChapterHistory(projectId: string, chapterId: number) { return readJson<ChapterVersion[]>(chapterHistoryKey(projectId, chapterId), []); }
 export function saveChapterVersion(projectId: string, version: ChapterVersion) {
-  const next = [version, ...readChapterHistory(projectId, version.id)].slice(0, 30);
-  writeValue(chapterHistoryKey(projectId, version.id), JSON.stringify(next));
+  saveWorkVersions(projectId, version.id, [version, ...readWorkVersions(projectId, version.id)]);
+}
+
+const versionHistoryKey = (projectId: string) => `inkstone.project.${projectId}.version-history`;
+
+/** Reads per-chapter versions, falling back to the aggregated `.version-history` compatibility key. */
+export function readWorkVersions(projectId: string, chapterId: number): ChapterVersion[] {
+  const direct = readChapterHistory(projectId, chapterId);
+  if (direct.length) return direct;
+  const legacy = readJson<Record<string, ChapterVersion[]>>(versionHistoryKey(projectId), {});
+  const list = legacy[String(chapterId)];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Persists per-chapter versions and mirrors the aggregated `.version-history` key. */
+export function saveWorkVersions(projectId: string, chapterId: number, versions: ChapterVersion[]) {
+  const next = versions.slice(0, 30);
+  writeValue(chapterHistoryKey(projectId, chapterId), JSON.stringify(next));
+  const legacy = readJson<Record<string, ChapterVersion[]>>(versionHistoryKey(projectId), {});
+  legacy[String(chapterId)] = next;
+  writeValue(versionHistoryKey(projectId), JSON.stringify(legacy));
+}
+
+export function appendWorkVersion(projectId: string, chapterId: number, version: ChapterVersion) {
+  const next = [version, ...readWorkVersions(projectId, chapterId)].slice(0, 30);
+  saveWorkVersions(projectId, chapterId, next);
+  return next;
 }
 
 export function readLibrary(projectId: string) { return readJson<LibraryItem[]>(libraryKey(projectId), []); }
@@ -149,6 +175,15 @@ export type WhiteNote = {
   orphan?: boolean;
   createdAt: string;
 };
+
+const projectEntryKey = (projectId: string, suffix: string) => `inkstone.project.${projectId}.${suffix}`;
+export function hasProjectEntry(projectId: string, suffix: string) { return readValue(projectEntryKey(projectId, suffix)) !== null; }
+export function readProjectEntry<T>(projectId: string, suffix: string, fallback: T): T {
+  return readJson<T>(projectEntryKey(projectId, suffix), fallback);
+}
+export function writeProjectEntry(projectId: string, suffix: string, value: unknown) {
+  writeValue(projectEntryKey(projectId, suffix), JSON.stringify(value));
+}
 
 const whiteDraftsKey = (projectId: string) => `inkstone.project.${projectId}.white-drafts`;
 const whiteNotesKey = (projectId: string) => `inkstone.project.${projectId}.white-notes`;
